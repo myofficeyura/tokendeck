@@ -1,0 +1,286 @@
+import { AlertTriangle, FolderOpen, Sliders } from 'lucide-react';
+import type { DisplayMode, ProviderView } from '../../shared/types.js';
+import {
+  formatCountdown,
+  formatCurrency,
+  formatQuotaMetric,
+  formatTokens,
+  statusColorClasses,
+} from '../lib/format.js';
+import { Sparkline } from './Sparkline.js';
+
+interface ProviderCardProps {
+  provider: ProviderView;
+  globalDisplayMode: DisplayMode;
+  privacyShield: boolean;
+  isDemo: boolean;
+  nowMs: number;
+  onSync: (provider: ProviderView) => void;
+}
+
+export function ProviderCard({
+  provider,
+  globalDisplayMode,
+  privacyShield,
+  isDemo,
+  nowMs,
+  onSync,
+}: ProviderCardProps) {
+  const mode = provider.displayModeOverride ?? globalDisplayMode;
+  const isCompact = mode === 'compact';
+  const colors = statusColorClasses(provider.status);
+  const sparkColor =
+    provider.status === 'credits' || provider.status === 'depleted'
+      ? '#F87171'
+      : provider.status === 'warning'
+        ? '#FBBF24'
+        : '#34D399';
+
+  const hasSubQuotas = Array.isArray(provider.subQuotas) && provider.subQuotas.length > 0;
+  const fiveHourPct = provider.fiveHour.usedPercent;
+  const weeklyPct = provider.weekly.usedPercent;
+
+  const needsSetupPrompt = !isDemo && !provider.detected && provider.fiveHour.usedPercent === null;
+
+  return (
+    <article
+      className={`flex flex-col rounded-xl border bg-[#111114] p-5 transition-colors ${colors.border}`}
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[16px] font-semibold tracking-tight text-zinc-50">
+              {provider.name}
+            </h3>
+            {provider.planLabel && (
+              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300">
+                {provider.planLabel}
+              </span>
+            )}
+            <span
+              className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                provider.poolType === 'shared'
+                  ? 'border-white/12 bg-white/[0.04] text-zinc-300'
+                  : 'border-white/8 bg-white/[0.02] text-zinc-400'
+              }`}
+            >
+              {provider.poolTag}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-zinc-500">{provider.subtitle}</p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+              provider.syncMode === 'auto_synced'
+                ? 'border-[#34D399]/25 bg-[#34D399]/10 text-[#6EE7B7]'
+                : provider.syncMode === 'local_manual'
+                  ? 'border-white/10 bg-white/[0.04] text-zinc-300'
+                  : 'border-white/8 bg-white/[0.02] text-zinc-400'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                provider.syncMode === 'auto_synced'
+                  ? 'bg-[#34D399]'
+                  : provider.syncMode === 'local_manual'
+                    ? 'bg-zinc-300'
+                    : 'bg-zinc-500'
+              }`}
+            />
+            {provider.syncLabel}
+          </span>
+          <button
+            type="button"
+            onClick={() => onSync(provider)}
+            title={`Quick sync or override ${provider.name}`}
+            aria-label={`Sync ${provider.name}`}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#18181B] text-zinc-400 transition-colors hover:text-zinc-100"
+          >
+            <Sliders className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Extra Credits Active Alert Banner */}
+      {provider.credits.usingCredits && (
+        <div className="mt-3.5 flex items-center justify-between gap-2 rounded-lg border border-[#F87171]/30 bg-[#F87171]/10 px-3 py-2">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#FCA5A5]">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
+            <span>Using Credits</span>
+          </div>
+          <span
+            className={`font-mono text-xs font-medium text-[#FCA5A5] tabular-nums ${
+              privacyShield ? 'privacy-blur' : 'privacy-clear'
+            }`}
+          >
+            {provider.credits.balanceUsd !== null
+              ? `${formatCurrency(provider.credits.balanceUsd, privacyShield)} left`
+              : 'Paid overflow active'}
+          </span>
+        </div>
+      )}
+
+      {/* Main Quota Bars */}
+      <div className="mt-4 space-y-3.5">
+        {hasSubQuotas ? (
+          provider.subQuotas!.map((sub) => {
+            const subColors = statusColorClasses(sub.status);
+            const pct = sub.usedPercent ?? 0;
+            return (
+              <div key={sub.id} className="space-y-1.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-medium text-zinc-200">{sub.label}</span>
+                  <span
+                    className={`font-mono text-xs font-medium tabular-nums ${
+                      sub.status === 'healthy' ? 'text-zinc-200' : subColors.text
+                    } ${privacyShield && mode === 'dollars' ? 'privacy-blur' : 'privacy-clear'}`}
+                  >
+                    {formatQuotaMetric({
+                      usedPercent: sub.usedPercent,
+                      estimatedQuotaUsd: sub.estimatedQuotaUsd,
+                      displayMode: mode,
+                      privacyShield,
+                    })}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      sub.usedPercent === null ? 'bg-zinc-700' : subColors.bar
+                    }`}
+                    style={{ width: `${sub.usedPercent === null ? 0 : Math.min(100, Math.max(2, pct))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between font-mono text-[10.5px] text-zinc-500 tabular-nums">
+                  <span>{formatCountdown(sub.resetsAt, nowMs)}</span>
+                  {!isCompact && sub.usedPercent !== null && <span>{sub.usedPercent}% used</span>}
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          <div className="space-y-1.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-medium text-zinc-300">5-hour rolling window</span>
+              <span
+                className={`font-mono text-xs font-medium tabular-nums ${
+                  provider.status === 'healthy' ? 'text-zinc-100' : colors.text
+                } ${privacyShield && mode === 'dollars' ? 'privacy-blur' : 'privacy-clear'}`}
+              >
+                {formatQuotaMetric({
+                  usedPercent: fiveHourPct,
+                  estimatedQuotaUsd: provider.fiveHour.estimatedQuotaUsd,
+                  creditsBalanceUsd: provider.credits.balanceUsd,
+                  usingCredits: provider.credits.usingCredits,
+                  displayMode: mode,
+                  privacyShield,
+                })}
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  fiveHourPct === null ? 'bg-zinc-700' : colors.bar
+                }`}
+                style={{
+                  width: `${fiveHourPct === null ? 0 : Math.min(100, Math.max(fiveHourPct > 0 ? 2 : 0, fiveHourPct))}%`,
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between font-mono text-[10.5px] text-zinc-500 tabular-nums">
+              <span>{formatCountdown(provider.fiveHour.resetsAt, nowMs)}</span>
+              {!isCompact && fiveHourPct !== null && <span>{fiveHourPct}% used</span>}
+            </div>
+          </div>
+        )}
+
+        {/* Secondary Weekly Cap */}
+        {!isCompact && (
+          <div className="space-y-1 pt-0.5">
+            <div className="flex items-baseline justify-between gap-2 text-[11px]">
+              <span className="text-zinc-500">Weekly cap</span>
+              <span className="font-mono text-zinc-400 tabular-nums">
+                {weeklyPct === null ? 'Not synced' : `${weeklyPct}% used`}
+              </span>
+            </div>
+            <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  weeklyPct === null
+                    ? 'bg-zinc-700'
+                    : weeklyPct >= 100
+                      ? 'bg-[#F87171]'
+                      : weeklyPct >= 85
+                        ? 'bg-[#FBBF24]'
+                        : 'bg-zinc-400'
+                }`}
+                style={{ width: `${weeklyPct === null ? 0 : Math.min(100, Math.max(weeklyPct > 0 ? 2 : 0, weeklyPct))}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Inline Setup CTA when nothing detected and no manual % synced */}
+      {needsSetupPrompt && (
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.02] px-3 py-2">
+          <span className="text-[11px] text-zinc-400">
+            {provider.id === 'gemini'
+              ? 'No local quota file exposed'
+              : 'No local logs found at default path'}
+          </span>
+          <button
+            type="button"
+            onClick={() => onSync(provider)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.14]"
+          >
+            <FolderOpen className="h-3 w-3" />
+            <span>Set Path / Sync</span>
+          </button>
+        </div>
+      )}
+
+      {/* Footer: Sparkline, pace, API value & credits */}
+      {!isCompact && (
+        <div className="mt-auto pt-4">
+          <div className="flex items-center justify-between gap-3 border-t border-white/8 pt-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center rounded-md border border-[#34D399]/20 bg-[#34D399]/[0.07] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#6EE7B7] tabular-nums ${
+                    privacyShield ? 'privacy-blur' : 'privacy-clear'
+                  }`}
+                >
+                  {formatCurrency(provider.apiValue7dUsd, privacyShield)} API val / 7d
+                </span>
+                {!provider.credits.usingCredits &&
+                  provider.credits.balanceUsd !== null &&
+                  provider.credits.balanceUsd > 0 && (
+                    <span
+                      className={`font-mono text-[10.5px] text-zinc-400 tabular-nums ${
+                        privacyShield ? 'privacy-blur' : 'privacy-clear'
+                      }`}
+                    >
+                      {formatCurrency(provider.credits.balanceUsd, privacyShield)} credits
+                    </span>
+                  )}
+              </div>
+              <p className="mt-1.5 truncate font-mono text-[10.5px] text-zinc-500">
+                {provider.paceLabel ??
+                  (provider.tokens7d.total > 0
+                    ? `${formatTokens(provider.tokens7d.total)} tok · ${provider.sessionCount7d} sessions (7d)`
+                    : provider.sessionCount7d > 0
+                      ? `${provider.sessionCount7d} local sessions (7d)`
+                      : 'Click sync icon to log current quota')}
+              </p>
+            </div>
+            <Sparkline data={provider.sparkline5h} color={sparkColor} />
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
