@@ -1,7 +1,12 @@
 import { memo } from 'react';
 import { ChevronRight, Plug } from 'lucide-react';
 import type { ProviderView } from '../../shared/types.js';
-import { formatShortEndDate, formatTokens, statusColorClasses } from '../lib/format.js';
+import {
+  formatShortEndDate,
+  formatTokens,
+  formatTokensCompact,
+  statusColorClasses,
+} from '../lib/format.js';
 import { QuotaBar } from './QuotaBar.tsx';
 
 interface ProviderCardProps {
@@ -29,7 +34,8 @@ export const ProviderCard = memo(function ProviderCard({
     !isDemo && provider.id === 'anthropic' && provider.fiveHour.usedPercent === null;
   const showGreenSync = provider.syncMode === 'auto_synced';
 
-  const lifetimeBadge = `${formatTokens(provider.tokensLifetime.total)} tok · ${provider.sessionCountLifetime} sess`;
+  const fullBadge = `${formatTokens(provider.tokensLifetime.total)} tok · ${provider.sessionCountLifetime} sess`;
+  const compactBadge = `${formatTokensCompact(provider.tokensLifetime.total)} · ${provider.sessionCountLifetime}s`;
 
   return (
     <div
@@ -42,24 +48,24 @@ export const ProviderCard = memo(function ProviderCard({
           onOpen(provider);
         }
       }}
-      className={`desk-card group flex h-full min-h-0 min-w-0 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border bg-[#111114] p-2.5 transition-colors duration-150 hover:border-white/18 hover:bg-[#141418] focus:outline-none focus:ring-1 focus:ring-zinc-600 sm:p-3.5 lg:p-5 xl:p-6 ${colors.border}`}
+      className={`desk-card group flex h-full min-h-0 min-w-0 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border bg-[#111114] p-3 transition-colors duration-150 hover:border-white/18 hover:bg-[#141418] focus:outline-none focus:ring-1 focus:ring-zinc-600 sm:p-3.5 lg:p-5 xl:p-6 ${colors.border}`}
     >
       {/* Header Row */}
       <div className="flex shrink-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 lg:gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <span
-            className={`h-2 w-2 shrink-0 rounded-full ${
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
               provider.status === 'unknown' && showGreenSync ? 'bg-[#34D399]' : colors.dot
             }`}
             aria-hidden="true"
           />
-          <h2 className="truncate text-[13.5px] font-semibold tracking-tight text-zinc-50 sm:text-[14.5px] lg:text-[17px] xl:text-[19px] [@media(max-height:520px)]:text-[12.5px]">
+          <h2 className="truncate text-[15px] font-semibold tracking-tight text-zinc-50 sm:text-[15.5px] lg:text-[18px] xl:text-[20px] [@media(max-height:520px)]:text-[13.5px]">
             {provider.name}
           </h2>
           {provider.activePromo && (
             <span
               title={`${provider.activePromo.label} — reverts to 1x after ${formatShortEndDate(provider.activePromo.endsAt)}`}
-              className="hidden shrink-0 rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#6EE7B7] sm:inline-block md:hidden lg:inline-block"
+              className="hidden shrink-0 rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#6EE7B7] sm:inline-block"
             >
               {provider.activePromo.multiplier}x · {formatShortEndDate(provider.activePromo.endsAt)}
             </span>
@@ -68,7 +74,7 @@ export const ProviderCard = memo(function ProviderCard({
 
         <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
           <span
-            className={`whitespace-nowrap font-mono text-[9.5px] lg:text-[10.5px] xl:text-[11px] ${
+            className={`whitespace-nowrap font-mono text-[10px] lg:text-[11px] xl:text-[11.5px] ${
               showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-500'
             }`}
           >
@@ -78,17 +84,17 @@ export const ProviderCard = memo(function ProviderCard({
         </div>
       </div>
 
-      {/* Middle Body: Fills 100% of remaining card height cleanly */}
-      <div className="mt-1.5 flex min-h-0 flex-1 flex-col justify-center sm:mt-3 lg:mt-4 [@media(max-height:520px)]:mt-1.5">
+      {/* Middle Body: Symmetrical 4-Bar-Left vs 4-Bar-Right */}
+      <div className="mt-2 flex min-h-0 flex-1 flex-col justify-center sm:mt-2.5 lg:mt-4 [@media(max-height:520px)]:mt-1.5">
         {hasSubQuotas ? (
-          /* Antigravity (Center): Side-by-side 2-col on Portrait Phone, stacked full-height on Landscape/Desktop */
-          <div className="grid h-full min-h-0 grid-cols-2 gap-1.5 sm:grid-cols-1 sm:gap-2.5 lg:gap-3.5 [@media(max-height:520px)]:gap-1.5">
+          /* Antigravity (Full Right Half): 2 equal stacked panels mirroring Left-Top Claude & Left-Bottom Codex */
+          <div className="grid h-full min-h-0 grid-cols-2 gap-2 sm:grid-cols-1 sm:gap-2.5 lg:gap-3.5 [@media(max-height:520px)]:gap-1.5">
             {provider.subQuotas!.map((sub) => (
               <div
                 key={sub.id}
-                className="flex min-h-0 flex-1 flex-col justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2 sm:p-2.5 lg:gap-3.5 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:p-1.5"
+                className="desk-panel flex min-h-0 flex-1 flex-col justify-center gap-2 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:gap-2.5 sm:p-3 lg:gap-4 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:p-2"
               >
-                <p className="truncate text-[10.5px] font-semibold tracking-tight text-zinc-200 sm:text-[11.5px] xl:text-[13.5px] [@media(max-height:520px)]:text-[9.5px]">
+                <p className="truncate text-[11px] font-semibold tracking-tight text-zinc-200 sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[10.5px]">
                   {sub.label}
                 </p>
                 <QuotaBar
@@ -113,7 +119,7 @@ export const ProviderCard = memo(function ProviderCard({
             ))}
           </div>
         ) : isClaudeAwaitingHook ? (
-          <div className="flex h-full flex-col items-start justify-center gap-3 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-4">
+          <div className="desk-panel flex h-full flex-col items-start justify-center gap-3 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-4">
             <div>
               <p className="font-mono text-sm font-semibold text-zinc-200">
                 {provider.hookStatus?.installed ? 'Auto-sync active' : 'Live sync not connected'}
@@ -140,47 +146,38 @@ export const ProviderCard = memo(function ProviderCard({
             )}
           </div>
         ) : (
-          /* Claude Code (Left) & Codex (Right): 2 full-height matched recessed panels */
-          <div className="grid h-full min-h-0 grid-cols-1 gap-1.5 sm:gap-2.5 lg:gap-3.5 [@media(max-height:520px)]:gap-1.5">
-            <div className="flex min-h-0 flex-1 flex-col justify-center rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2 sm:p-3 lg:p-5 xl:p-6 [@media(max-height:520px)]:p-1.5">
-              <p className="desk-subhead mb-2.5 text-[12px] font-semibold tracking-tight text-zinc-200 xl:mb-3.5 xl:text-[14px]">
-                5-hour Window
-              </p>
-              <QuotaBar
-                label="5-hour"
-                usedPercent={provider.fiveHour.usedPercent}
-                resetsAt={provider.fiveHour.resetsAt}
-                windowMinutes={provider.fiveHour.windowMinutes || 300}
-                nowMs={nowMs}
-                usingCredits={provider.credits.usingCredits}
-                creditsBalanceUsd={provider.credits.balanceUsd}
-                privacyShield={privacyShield}
-              />
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col justify-center rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2 sm:p-3 lg:p-5 xl:p-6 [@media(max-height:520px)]:p-1.5">
-              <p className="desk-subhead mb-2.5 text-[12px] font-semibold tracking-tight text-zinc-200 xl:mb-3.5 xl:text-[14px]">
-                Weekly Limit
-              </p>
-              <QuotaBar
-                label="Weekly"
-                usedPercent={provider.weekly.usedPercent}
-                resetsAt={provider.weekly.resetsAt}
-                windowMinutes={provider.weekly.windowMinutes || 10080}
-                nowMs={nowMs}
-                privacyShield={privacyShield}
-              />
-            </div>
+          /* Claude Code (Left-Top) & Codex (Left-Bottom): Single crisp panel holding 5h + Weekly */
+          <div className="desk-panel flex h-full min-h-0 flex-1 flex-col justify-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:gap-3 sm:p-3 lg:gap-4 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1.5 [@media(max-height:520px)]:p-2">
+            <QuotaBar
+              label="5-hour"
+              usedPercent={provider.fiveHour.usedPercent}
+              resetsAt={provider.fiveHour.resetsAt}
+              windowMinutes={provider.fiveHour.windowMinutes || 300}
+              nowMs={nowMs}
+              usingCredits={provider.credits.usingCredits}
+              creditsBalanceUsd={provider.credits.balanceUsd}
+              privacyShield={privacyShield}
+            />
+            <QuotaBar
+              label="Weekly"
+              usedPercent={provider.weekly.usedPercent}
+              resetsAt={provider.weekly.resetsAt}
+              windowMinutes={provider.weekly.windowMinutes || 10080}
+              nowMs={nowMs}
+              privacyShield={privacyShield}
+            />
           </div>
         )}
       </div>
 
-      {/* Footer: Pool Tag + Lifetime Tokens & Sessions */}
-      <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 border-t border-white/6 pt-1.5 sm:mt-3 sm:pt-2.5 lg:mt-4 [@media(max-height:520px)]:mt-1 [@media(max-height:520px)]:pt-1">
-        <span className="truncate text-[9.5px] text-zinc-600 sm:text-[10.5px] xl:text-[11.5px]">
+      {/* Footer: Pool Tag + Compact/Full Lifetime Tokens & Sessions */}
+      <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-white/6 pt-1.5 sm:mt-2.5 sm:pt-2 lg:mt-3.5 [@media(max-height:520px)]:mt-1 [@media(max-height:520px)]:pt-1">
+        <span className="truncate text-[10px] text-zinc-600 sm:text-[10.5px] xl:text-[11.5px]">
           {provider.poolTag}
         </span>
-        <span className="shrink-0 whitespace-nowrap font-mono text-[9.5px] text-zinc-400 tabular-nums sm:text-[10.5px] xl:text-[12px]">
-          {lifetimeBadge}
+        <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] text-zinc-400 tabular-nums lg:text-[11px] xl:text-[12px]">
+          <span className="lg:hidden">{compactBadge}</span>
+          <span className="hidden lg:inline">{fullBadge}</span>
         </span>
       </div>
     </div>

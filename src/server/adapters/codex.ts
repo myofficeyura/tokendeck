@@ -8,11 +8,7 @@ import type {
   ProviderAdapterContext,
   QuotaWindowState,
 } from '../../shared/types.js';
-import {
-  addTokenBreakdown,
-  emptyTokenBreakdown,
-  estimateApiCostUsd,
-} from '../../shared/pricing.js';
+import { addTokenBreakdown, emptyTokenBreakdown } from '../../shared/pricing.js';
 import {
   getDiskCacheEntry,
   recordScannedFiles,
@@ -125,11 +121,7 @@ function parseCodexFile(file: string, st: fs.Stats): CachedCodexFile {
   let latestRateLimits: CodexRateLimits | null = null;
   let firstTs: number | null = null;
 
-  const pushUsage = (
-    ts: number,
-    model: string,
-    raw: Record<string, number>,
-  ) => {
+  const pushUsage = (ts: number, model: string, raw: Record<string, number>) => {
     const totalInput = Math.max(0, raw.input_tokens ?? 0);
     const cacheRead = Math.min(totalInput, Math.max(0, raw.cached_input_tokens ?? 0));
     const cacheWrite = Math.max(0, raw.cache_write_input_tokens ?? 0);
@@ -262,8 +254,6 @@ export class CodexAdapter implements ProviderAdapter {
     const tokens5h = emptyTokenBreakdown();
     const tokens7d = emptyTokenBreakdown();
     const tokensLifetime = emptyTokenBreakdown();
-    let apiValue5hUsd = 0;
-    let apiValue7dUsd = 0;
     const events5h: Array<{ ts: number; tokens: number }> = [];
 
     let lastActivityMs: number | null = null;
@@ -304,7 +294,7 @@ export class CodexAdapter implements ProviderAdapter {
           if (!dailySessionSets.has(startKey)) dailySessionSets.set(startKey, new Set());
           dailySessionSets.get(startKey)!.add(summary.sessionId);
           if (!historyMap.has(startKey)) {
-            historyMap.set(startKey, { date: startKey, tokens: 0, sessions: 0, apiValueUsd: 0 });
+            historyMap.set(startKey, { date: startKey, tokens: 0, sessions: 0 });
           }
           if (summary.firstTs >= window7dStart) {
             allSessions7d.add(summary.sessionId);
@@ -312,14 +302,8 @@ export class CodexAdapter implements ProviderAdapter {
         }
 
         addTokenBreakdown(tokensLifetime, summary.tokensLifetime);
-        let dominantModel = 'codex-default';
-        let dominantTokens = -1;
         for (const [model, count] of Object.entries(summary.models)) {
           modelCounts.set(model, (modelCounts.get(model) ?? 0) + count);
-          if (count > dominantTokens) {
-            dominantModel = model;
-            dominantTokens = count;
-          }
         }
 
         for (const [dateKey, bucket] of Object.entries(summary.daily)) {
@@ -330,29 +314,23 @@ export class CodexAdapter implements ProviderAdapter {
             cacheWrite: bucket.cacheWrite,
             total: bucket.tokens,
           };
-          const cost = estimateApiCostUsd(breakdown, dominantModel, this.id, ctx.pricing);
 
           let histDay = historyMap.get(dateKey);
           if (!histDay) {
-            histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+            histDay = { date: dateKey, tokens: 0, sessions: 0 };
             historyMap.set(dateKey, histDay);
           }
           histDay.tokens += bucket.tokens;
-          histDay.apiValueUsd = Number((histDay.apiValueUsd + cost).toFixed(4));
 
           if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
           dailySessionSets.get(dateKey)!.add(summary.sessionId);
 
           const day7 = daily7dMap.get(dateKey);
-          if (day7) {
-            day7.tokens += bucket.tokens;
-            day7.apiValueUsd = Number((day7.apiValueUsd + cost).toFixed(4));
-          }
+          if (day7) day7.tokens += bucket.tokens;
 
           if (dateKey >= window7dStartKey) {
             allSessions7d.add(summary.sessionId);
             addTokenBreakdown(tokens7d, breakdown);
-            apiValue7dUsd += cost;
           }
         }
 
@@ -371,14 +349,13 @@ export class CodexAdapter implements ProviderAdapter {
         latestRateLimits = parsed.latestRateLimits;
       }
 
-      // Count every session file even if token usage wasn't emitted
       allSessionsLifetime.add(parsed.sessionId);
       if (parsed.firstTs !== null) {
         const startKey = toLocalDateKey(parsed.firstTs);
         if (!dailySessionSets.has(startKey)) dailySessionSets.set(startKey, new Set());
         dailySessionSets.get(startKey)!.add(parsed.sessionId);
         if (!historyMap.has(startKey)) {
-          historyMap.set(startKey, { date: startKey, tokens: 0, sessions: 0, apiValueUsd: 0 });
+          historyMap.set(startKey, { date: startKey, tokens: 0, sessions: 0 });
         }
         if (parsed.firstTs >= window7dStart) {
           allSessions7d.add(parsed.sessionId);
@@ -393,16 +370,14 @@ export class CodexAdapter implements ProviderAdapter {
           cacheWrite: ev.cacheWrite,
           total: ev.total,
         };
-        const cost = estimateApiCostUsd(breakdown, ev.model, this.id, ctx.pricing);
         const dateKey = toLocalDateKey(ev.ts);
 
         let histDay = historyMap.get(dateKey);
         if (!histDay) {
-          histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+          histDay = { date: dateKey, tokens: 0, sessions: 0 };
           historyMap.set(dateKey, histDay);
         }
         histDay.tokens += ev.total;
-        histDay.apiValueUsd = Number((histDay.apiValueUsd + cost).toFixed(4));
 
         if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
         dailySessionSets.get(dateKey)!.add(ev.sessionId);
@@ -410,20 +385,15 @@ export class CodexAdapter implements ProviderAdapter {
         modelCounts.set(ev.model, (modelCounts.get(ev.model) ?? 0) + ev.total);
 
         const day7 = daily7dMap.get(dateKey);
-        if (day7) {
-          day7.tokens += ev.total;
-          day7.apiValueUsd = Number((day7.apiValueUsd + cost).toFixed(4));
-        }
+        if (day7) day7.tokens += ev.total;
 
         if (ev.ts >= window7dStart) {
           allSessions7d.add(ev.sessionId);
           addTokenBreakdown(tokens7d, breakdown);
-          apiValue7dUsd += cost;
         }
 
         if (ev.ts >= window5hStart) {
           addTokenBreakdown(tokens5h, breakdown);
-          apiValue5hUsd += cost;
           events5h.push({ ts: ev.ts, tokens: ev.total });
         }
 
@@ -521,8 +491,6 @@ export class CodexAdapter implements ProviderAdapter {
       tokens5h,
       tokens7d,
       tokensLifetime,
-      apiValue5hUsd: Number(apiValue5hUsd.toFixed(2)),
-      apiValue7dUsd: Number(apiValue7dUsd.toFixed(2)),
       sparkline5h,
       burnRateTokensPerHour,
       estimatedWindowResetsAt,

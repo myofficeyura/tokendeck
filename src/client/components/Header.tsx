@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 
 interface HeaderProps {
-  mode: 'live' | 'demo';
   isRefreshing: boolean;
   isFullscreen: boolean;
   showPhoneButton?: boolean;
@@ -24,7 +23,6 @@ interface HeaderProps {
 }
 
 export function Header({
-  mode,
   isRefreshing,
   isFullscreen,
   showPhoneButton = true,
@@ -44,7 +42,7 @@ export function Header({
           isFullscreen ? 'py-1.5' : 'py-2 sm:py-2.5'
         }`}
       >
-        {/* Left: Brand or Nested Back Navigation */}
+        {/* Left: Brand or Nested Back Navigation (DEMO badge hidden for zero clutter) */}
         <div className="flex min-w-0 items-center gap-2">
           {backLabel && onBack ? (
             <button
@@ -61,11 +59,6 @@ export function Header({
               <span className="text-[14px] font-semibold tracking-tight text-zinc-50 sm:text-[15px]">
                 tokendeck
               </span>
-              {mode === 'demo' && (
-                <span className="rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider text-[#6EE7B7]">
-                  DEMO
-                </span>
-              )}
             </div>
           )}
           {title && (

@@ -388,7 +388,7 @@ export class AntigravityAdapter implements ProviderAdapter {
             if (!dailySessionSets.has(fallbackKey)) dailySessionSets.set(fallbackKey, new Set());
             dailySessionSets.get(fallbackKey)!.add(convId);
             if (!historyMap.has(fallbackKey)) {
-              historyMap.set(fallbackKey, { date: fallbackKey, tokens: 0, sessions: 0, apiValueUsd: 0 });
+              historyMap.set(fallbackKey, { date: fallbackKey, tokens: 0, sessions: 0 });
             }
             if (lastActivityMs === null || fst.mtimeMs > lastActivityMs) {
               lastActivityMs = fst.mtimeMs;
@@ -422,7 +422,7 @@ export class AntigravityAdapter implements ProviderAdapter {
             for (const [dateKey, bucket] of Object.entries(summary.daily)) {
               let histDay = historyMap.get(dateKey);
               if (!histDay) {
-                histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+                histDay = { date: dateKey, tokens: 0, sessions: 0 };
                 historyMap.set(dateKey, histDay);
               }
               histDay.tokens += bucket.tokens;
@@ -456,7 +456,7 @@ export class AntigravityAdapter implements ProviderAdapter {
             const dateKey = toLocalDateKey(ev.ts);
             let histDay = historyMap.get(dateKey);
             if (!histDay) {
-              histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+              histDay = { date: dateKey, tokens: 0, sessions: 0 };
               historyMap.set(dateKey, histDay);
             }
             histDay.tokens += ev.total;
@@ -527,7 +527,7 @@ export class AntigravityAdapter implements ProviderAdapter {
             if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
             dailySessionSets.get(dateKey)!.add(convId);
             if (!historyMap.has(dateKey)) {
-              historyMap.set(dateKey, { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 });
+              historyMap.set(dateKey, { date: dateKey, tokens: 0, sessions: 0 });
             }
             if (st.mtimeMs >= window7dStart) allSessions7d.add(convId);
           } catch {
@@ -649,8 +649,6 @@ export class AntigravityAdapter implements ProviderAdapter {
       tokens5h,
       tokens7d,
       tokensLifetime,
-      apiValue5hUsd: 0,
-      apiValue7dUsd: 0,
       sparkline5h,
       burnRateTokensPerHour: 0,
       estimatedWindowResetsAt: null,

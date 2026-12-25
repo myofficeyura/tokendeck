@@ -24,7 +24,6 @@ export function createEmptyDaily7d(nowMs: number): DailyActivity[] {
       date: toLocalDateKey(d.getTime()),
       tokens: 0,
       sessions: 0,
-      apiValueUsd: 0,
     });
   }
   return days;

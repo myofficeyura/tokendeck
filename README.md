@@ -32,6 +32,8 @@ Optional flags:
 npx --yes github:myofficeyura/tokendeck --demo                 # Preview showcase data
 npx --yes github:myofficeyura/tokendeck --lan                  # Enable read-only Wi-Fi QR access for a second phone
 npx --yes github:myofficeyura/tokendeck --usb                  # Connect plugged-in Android phone over USB (adb reverse)
+npx --yes github:myofficeyura/tokendeck --tray                 # Launch native Windows system tray indicator
+npx --yes github:myofficeyura/tokendeck --check-update         # Check GitHub for a newer version
 npx --yes github:myofficeyura/tokendeck --install-claude-hook  # Link official Claude Code hook
 npx --yes github:myofficeyura/tokendeck --port 4000            # Custom local port
 npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open browser
@@ -56,7 +58,9 @@ npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open
   - **Wi-Fi / QR:** Toggles a read-only LAN listener (settings & hooks stay locked to your PC) and generates a local scannable QR code.
   - **USB Cable (ADB):** Detects plugged-in Android phones, sets up `adb reverse tcp:3847 tcp:3847`, and opens `tokendeck` right on your phone.
   - **Fullscreen PWA:** Install via **Add to Home Screen** on Android or iOS for a dedicated always-on display.
-- **1-Screen 3-Column Layout** — **Claude Code** (left), **Antigravity** (center, 4 bars), and **Codex** (right) fit side-by-side in a single viewport at 100% zoom with zero scrolling, adapting cleanly to desktop, tablet, mobile portrait, and mobile landscape.
+- **Balanced 50/50 Split Deck** — Left half holds **Claude Code** (top, 2 bars) and **Codex** (bottom, 2 bars). Right half holds **Antigravity** (full height, 4 bars). Zero scroll on desktop, tablet, mobile landscape, and mobile portrait — with larger, easier-to-read text on phones.
+- **Burn-Rate ETA & Live Tab Indicator** — Warns when a bar is burning fast enough to hit 100% before reset (`~42m to 100%`), updates the browser tab title & icon with your lowest remaining %, and supports a native Windows system tray (`--tray`).
+- **Quiet Settings Extras** — Toggle **OLED Dim Mode** (pure black for overnight desk phones), **Sound Chime** alerts, **CSV/JSON Backup Export**, and on-demand **Check for Updates** cleanly inside Settings.
 - **Instant Local Response** — Persistent file-index caching (`~/.tokendeck/file_index.json`), non-blocking Stale-While-Revalidate updates for `agy usage --json`, `localStorage` instant paint, and live SSE push (`/api/events`) keep dashboard loads instant.
 - **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **time-interval pace marker** showing green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.
 - **Phone-Settings Drill-Down** — Tap any agent to slide into **Live Sync & Calibrate**, **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions), and **Plan & Credits** with clean `← Back` navigation.

@@ -3,30 +3,41 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  Database,
+  Download,
   Eye,
   EyeOff,
   FolderCheck,
   FolderX,
+  Moon,
+  RefreshCw,
   Sparkles,
+  Volume2,
   X,
 } from 'lucide-react';
 import type {
   AppSettings,
+  DashboardResponse,
   LocalPathInfo,
   ProviderId,
+  UpdateCheckResult,
 } from '../../shared/types.js';
-import { fetchLocalPaths } from '../lib/api.js';
+import { checkUpdateApi, fetchLocalPaths } from '../lib/api.js';
+import { playQuotaChime } from '../lib/sound.js';
 
-export type SettingsPage = 'menu' | 'alerts' | 'paths';
+export type SettingsPage = 'menu' | 'alerts' | 'paths' | 'data';
 
 interface SettingsDrawerProps {
   open: boolean;
   mode: 'live' | 'demo';
+  data: DashboardResponse;
   settings: AppSettings;
   privacyShield: boolean;
+  oledDim: boolean;
   onClose: () => void;
   onToggleDemo: () => void;
   onTogglePrivacy: () => void;
+  onToggleOledDim: () => void;
   onSaveSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onTestAlert: () => void;
 }
@@ -52,14 +63,27 @@ function ToggleSwitch({ checked, onChange, label }: { checked: boolean; onChange
   );
 }
 
+function downloadFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+
 export function SettingsDrawer({
   open,
   mode,
+  data,
   settings,
   privacyShield,
+  oledDim,
   onClose,
   onToggleDemo,
   onTogglePrivacy,
+  onToggleOledDim,
   onSaveSettings,
   onTestAlert,
 }: SettingsDrawerProps) {
@@ -68,8 +92,11 @@ export function SettingsDrawer({
     settings.customPaths,
   );
   const [alertsEnabled, setAlertsEnabled] = useState(settings.alertsEnabled);
+  const [soundEnabled, setSoundEnabled] = useState(settings.soundEnabled);
   const [threshold, setThreshold] = useState(String(settings.warningThresholdPercent));
   const [pathsInfo, setPathsInfo] = useState<LocalPathInfo[]>([]);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -77,7 +104,9 @@ export function SettingsDrawer({
     setPage('menu');
     setCustomPaths({ ...settings.customPaths });
     setAlertsEnabled(settings.alertsEnabled);
+    setSoundEnabled(settings.soundEnabled);
     setThreshold(String(settings.warningThresholdPercent));
+    setUpdateResult(null);
     fetchLocalPaths()
       .then(setPathsInfo)
       .catch(() => setPathsInfo([]));
@@ -91,6 +120,7 @@ export function SettingsDrawer({
       await onSaveSettings({
         customPaths,
         alertsEnabled,
+        soundEnabled,
         warningThresholdPercent: Math.min(99, Math.max(50, Number(threshold) || 85)),
       });
       onClose();
@@ -99,12 +129,64 @@ export function SettingsDrawer({
     }
   };
 
+  const handleExportJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      providers: data.providers.map((p) => ({
+        id: p.id,
+        name: p.name,
+        tokensLifetime: p.tokensLifetime,
+        sessionCountLifetime: p.sessionCountLifetime,
+        dailyHistory: p.dailyHistory,
+      })),
+    };
+    downloadFile(
+      `tokendeck-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json',
+    );
+  };
+
+  const handleExportCsv = () => {
+    const rows = ['provider,date,tokens,sessions'];
+    for (const p of data.providers) {
+      for (const d of p.dailyHistory) {
+        rows.push(`${p.id},${d.date},${d.tokens},${d.sessions}`);
+      }
+    }
+    downloadFile(
+      `tokendeck-history-${new Date().toISOString().slice(0, 10)}.csv`,
+      rows.join('\n'),
+      'text/csv',
+    );
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await checkUpdateApi();
+      setUpdateResult(res);
+    } catch {
+      setUpdateResult({
+        currentVersion: '2.7.0',
+        latestVersion: null,
+        updateAvailable: false,
+        repoUrl: 'https://github.com/myofficeyura/tokendeck',
+        error: 'Update check is available from the host computer only.',
+      });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
   const pageTitle =
     page === 'alerts'
       ? 'Alerts'
       : page === 'paths'
         ? 'Local Paths'
-        : 'Settings';
+        : page === 'data'
+          ? 'Data & Updates'
+          : 'Settings';
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]">
@@ -142,7 +224,7 @@ export function SettingsDrawer({
         <div className="flex-1 overflow-y-auto px-4 py-4">
           {page === 'menu' && (
             <div className="view-slide-back space-y-3.5">
-              {/* Quick Toggles: Privacy Shield & Demo Mode */}
+              {/* Quick Toggles */}
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
                 <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                   <div className="flex items-center gap-3">
@@ -153,13 +235,28 @@ export function SettingsDrawer({
                     )}
                     <div>
                       <p className="text-sm font-medium text-zinc-100">Privacy Shield</p>
-                      <p className="text-xs text-zinc-500">Blur dollar balances &amp; local paths</p>
+                      <p className="text-xs text-zinc-500">Blur balances &amp; local paths</p>
                     </div>
                   </div>
                   <ToggleSwitch
                     checked={privacyShield}
                     onChange={onTogglePrivacy}
                     label="Toggle Privacy Shield"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex items-center gap-3">
+                    <Moon className={`h-4 w-4 ${oledDim ? 'text-[#34D399]' : 'text-zinc-300'}`} />
+                    <div>
+                      <p className="text-sm font-medium text-zinc-100">OLED Dim Mode</p>
+                      <p className="text-xs text-zinc-500">Pure black for overnight desk phones</p>
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={oledDim}
+                    onChange={onToggleOledDim}
+                    label="Toggle OLED Dim Mode"
                   />
                 </div>
 
@@ -181,7 +278,7 @@ export function SettingsDrawer({
                 </div>
               </div>
 
-              {/* Drill-down Settings Menu */}
+              {/* Drill-down Menu */}
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
                 <button
                   type="button"
@@ -192,7 +289,7 @@ export function SettingsDrawer({
                     <Bell className="h-4 w-4 text-zinc-300" />
                     <div>
                       <p className="text-sm font-medium text-zinc-100">Alerts</p>
-                      <p className="text-xs text-zinc-500">Low quota &amp; reset notifications</p>
+                      <p className="text-xs text-zinc-500">Notifications &amp; sound chime</p>
                     </div>
                   </div>
                   <ChevronRight className="h-4 w-4 text-zinc-600" />
@@ -212,23 +309,53 @@ export function SettingsDrawer({
                   </div>
                   <ChevronRight className="h-4 w-4 text-zinc-600" />
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPage('data')}
+                  className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
+                >
+                  <div className="flex items-center gap-3">
+                    <Database className="h-4 w-4 text-zinc-300" />
+                    <div>
+                      <p className="text-sm font-medium text-zinc-100">Data &amp; Updates</p>
+                      <p className="text-xs text-zinc-500">Backup CSV/JSON &amp; check version</p>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-zinc-600" />
+                </button>
               </div>
             </div>
           )}
 
           {page === 'alerts' && (
-            <div className="view-slide-in space-y-4">
-              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-[#111114] px-4 py-3">
-                <span className="text-sm text-zinc-100">Browser Notifications</span>
-                <input
-                  type="checkbox"
-                  checked={alertsEnabled}
-                  onChange={(e) => setAlertsEnabled(e.target.checked)}
-                  className="h-4 w-4 accent-[#34D399]"
-                />
-              </label>
+            <div className="view-slide-in space-y-3">
+              <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
+                <label className="flex items-center justify-between px-4 py-3.5">
+                  <span className="text-sm text-zinc-100">Browser Notifications</span>
+                  <input
+                    type="checkbox"
+                    checked={alertsEnabled}
+                    onChange={(e) => setAlertsEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[#34D399]"
+                  />
+                </label>
 
-              <div className="rounded-xl border border-white/10 bg-[#111114] p-4 space-y-2">
+                <label className="flex items-center justify-between px-4 py-3.5">
+                  <div className="flex items-center gap-2.5">
+                    <Volume2 className="h-4 w-4 text-zinc-400" />
+                    <span className="text-sm text-zinc-100">Sound Chime</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={soundEnabled}
+                    onChange={(e) => setSoundEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[#34D399]"
+                  />
+                </label>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-[#111114] p-4 space-y-2.5">
                 <label className="text-xs text-zinc-400">Warn when used % reaches</label>
                 <input
                   type="number"
@@ -240,8 +367,11 @@ export function SettingsDrawer({
                 />
                 <button
                   type="button"
-                  onClick={onTestAlert}
-                  className="mt-1 rounded-lg border border-white/10 bg-[#18181B] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.08]"
+                  onClick={() => {
+                    if (soundEnabled) playQuotaChime('reset');
+                    onTestAlert();
+                  }}
+                  className="rounded-lg border border-white/10 bg-[#18181B] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.08]"
                 >
                   Send test alert
                 </button>
@@ -285,6 +415,62 @@ export function SettingsDrawer({
                   />
                 </div>
               ))}
+            </div>
+          )}
+
+          {page === 'data' && (
+            <div className="view-slide-in space-y-3.5">
+              <div className="rounded-2xl border border-white/10 bg-[#111114] p-4 space-y-3">
+                <p className="text-xs font-semibold text-zinc-200">Export Backup</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#09090B] py-2.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#09090B] py-2.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#111114] p-4 space-y-3">
+                <p className="text-xs font-semibold text-zinc-200">Updates</p>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={handleCheckUpdate}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-100 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                  <span>{checkingUpdate ? 'Checking…' : 'Check for Updates'}</span>
+                </button>
+                {updateResult && (
+                  <p
+                    className={`rounded-xl border px-3 py-2 font-mono text-[11px] ${
+                      updateResult.updateAvailable
+                        ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
+                        : updateResult.error
+                          ? 'border-[#FBBF24]/30 bg-[#FBBF24]/10 text-[#FDE68A]'
+                          : 'border-white/10 bg-[#09090B] text-zinc-300'
+                    }`}
+                  >
+                    {updateResult.updateAvailable
+                      ? `Update available: v${updateResult.currentVersion} → v${updateResult.latestVersion}`
+                      : updateResult.error
+                        ? updateResult.error
+                        : `Up to date (v${updateResult.currentVersion})`}
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>

@@ -5,6 +5,7 @@ import type {
   PhoneBridgeStatus,
   ProviderId,
   ProviderManualState,
+  UpdateCheckResult,
 } from '../../shared/types.js';
 
 async function parseJson<T>(res: Response): Promise<T> {
@@ -114,4 +115,9 @@ export async function connectUsbPhone(opts?: {
     }),
   });
   return parseJson<{ ok: boolean; message: string; status: PhoneBridgeStatus }>(res);
+}
+
+export async function checkUpdateApi(): Promise<UpdateCheckResult> {
+  const res = await fetch('/api/check-update');
+  return parseJson<UpdateCheckResult>(res);
 }

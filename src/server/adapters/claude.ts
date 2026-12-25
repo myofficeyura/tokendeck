@@ -8,11 +8,7 @@ import type {
   ProviderAdapterContext,
   QuotaWindowState,
 } from '../../shared/types.js';
-import {
-  addTokenBreakdown,
-  emptyTokenBreakdown,
-  estimateApiCostUsd,
-} from '../../shared/pricing.js';
+import { addTokenBreakdown, emptyTokenBreakdown } from '../../shared/pricing.js';
 import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import {
   getDiskCacheEntry,
@@ -227,8 +223,6 @@ export class ClaudeAdapter implements ProviderAdapter {
     const tokens5h = emptyTokenBreakdown();
     const tokens7d = emptyTokenBreakdown();
     const tokensLifetime = emptyTokenBreakdown();
-    let apiValue5hUsd = 0;
-    let apiValue7dUsd = 0;
     const events5h: Array<{ ts: number; tokens: number }> = [];
 
     let lastActivityMs: number | null = null;
@@ -258,14 +252,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         }
         addTokenBreakdown(tokensLifetime, summary.tokensLifetime);
 
-        let dominantModel = 'claude-sonnet';
-        let dominantTokens = -1;
         for (const [model, count] of Object.entries(summary.models)) {
           modelCounts.set(model, (modelCounts.get(model) ?? 0) + count);
-          if (count > dominantTokens) {
-            dominantModel = model;
-            dominantTokens = count;
-          }
         }
 
         for (const [dateKey, bucket] of Object.entries(summary.daily)) {
@@ -276,25 +264,19 @@ export class ClaudeAdapter implements ProviderAdapter {
             cacheWrite: bucket.cacheWrite,
             total: bucket.tokens,
           };
-          const cost = estimateApiCostUsd(breakdown, dominantModel, this.id, ctx.pricing);
 
           let histDay = historyMap.get(dateKey);
           if (!histDay) {
-            histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+            histDay = { date: dateKey, tokens: 0, sessions: 0 };
             historyMap.set(dateKey, histDay);
           }
           histDay.tokens += bucket.tokens;
-          histDay.apiValueUsd = Number((histDay.apiValueUsd + cost).toFixed(4));
 
           const day7 = daily7dMap.get(dateKey);
-          if (day7) {
-            day7.tokens += bucket.tokens;
-            day7.apiValueUsd = Number((day7.apiValueUsd + cost).toFixed(4));
-          }
+          if (day7) day7.tokens += bucket.tokens;
 
           if (dateKey >= window7dStartKey) {
             addTokenBreakdown(tokens7d, breakdown);
-            apiValue7dUsd += cost;
           }
         }
 
@@ -320,26 +302,13 @@ export class ClaudeAdapter implements ProviderAdapter {
       const { turns } = parseClaudeFile(file, st);
       for (const turn of turns) {
         const dateKey = toLocalDateKey(turn.ts);
-        const cost = estimateApiCostUsd(
-          {
-            input: turn.input,
-            output: turn.output,
-            cacheRead: turn.cacheRead,
-            cacheWrite: turn.cacheWrite,
-            total: turn.total,
-          },
-          turn.model,
-          this.id,
-          ctx.pricing,
-        );
 
         let histDay = historyMap.get(dateKey);
         if (!histDay) {
-          histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+          histDay = { date: dateKey, tokens: 0, sessions: 0 };
           historyMap.set(dateKey, histDay);
         }
         histDay.tokens += turn.total;
-        histDay.apiValueUsd = Number((histDay.apiValueUsd + cost).toFixed(4));
 
         if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
         dailySessionSets.get(dateKey)!.add(turn.sessionId);
@@ -348,20 +317,15 @@ export class ClaudeAdapter implements ProviderAdapter {
         modelCounts.set(turn.model, (modelCounts.get(turn.model) ?? 0) + turn.total);
 
         const day7 = daily7dMap.get(dateKey);
-        if (day7) {
-          day7.tokens += turn.total;
-          day7.apiValueUsd = Number((day7.apiValueUsd + cost).toFixed(4));
-        }
+        if (day7) day7.tokens += turn.total;
 
         if (turn.ts >= window7dStart) {
           allSessions7d.add(turn.sessionId);
           addTokenBreakdown(tokens7d, turn);
-          apiValue7dUsd += cost;
         }
 
         if (turn.ts >= window5hStart) {
           addTokenBreakdown(tokens5h, turn);
-          apiValue5hUsd += cost;
           events5h.push({ ts: turn.ts, tokens: turn.total });
         }
 
@@ -438,8 +402,6 @@ export class ClaudeAdapter implements ProviderAdapter {
       tokens5h,
       tokens7d,
       tokensLifetime,
-      apiValue5hUsd: Number(apiValue5hUsd.toFixed(2)),
-      apiValue7dUsd: Number(apiValue7dUsd.toFixed(2)),
       sparkline5h,
       burnRateTokensPerHour,
       estimatedWindowResetsAt,

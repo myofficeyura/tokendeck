@@ -1,4 +1,4 @@
-import type { DisplayMode, HealthStatus } from '../../shared/types.js';
+import type { HealthStatus } from '../../shared/types.js';
 
 export function formatCurrency(value: number | null | undefined, masked = false): string {
   if (masked) return '$•••';
@@ -14,10 +14,17 @@ export function formatTokens(tokens: number): string {
   return String(Math.round(tokens));
 }
 
+export function formatTokensCompact(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
+  if (tokens >= 1_000_000) return `${Math.round(tokens / 1_000_000)}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
+  return String(Math.round(tokens));
+}
+
 export function formatCountdown(resetsAt: string | null, nowMs: number): string {
-  if (!resetsAt) return 'Window clear';
+  if (!resetsAt) return 'Starts on first use';
   const targetMs = Date.parse(resetsAt);
-  if (!Number.isFinite(targetMs)) return 'Window clear';
+  if (!Number.isFinite(targetMs)) return 'Starts on first use';
   const diffMs = targetMs - nowMs;
   if (diffMs <= 0) return 'Resetting…';
   const totalSeconds = Math.floor(diffMs / 1000);
@@ -32,6 +39,19 @@ export function formatCountdown(resetsAt: string | null, nowMs: number): string 
   return `Resets in ${seconds}s`;
 }
 
+export function formatEtaMinutes(minutes: number): string {
+  if (minutes < 60) return `~${Math.max(1, Math.round(minutes))}m to 100%`;
+  const totalHours = minutes / 60;
+  if (totalHours < 24) {
+    const h = Math.floor(totalHours);
+    const m = Math.round(minutes % 60);
+    return m > 0 ? `~${h}h ${m}m to 100%` : `~${h}h to 100%`;
+  }
+  const d = Math.floor(totalHours / 24);
+  const h = Math.round(totalHours % 24);
+  return h > 0 ? `~${d}d ${h}h to 100%` : `~${d}d to 100%`;
+}
+
 export function formatRelativeTime(iso: string | null, nowMs: number): string {
   if (!iso) return 'Never';
   const ms = Date.parse(iso);
@@ -44,58 +64,6 @@ export function formatRelativeTime(iso: string | null, nowMs: number): string {
   if (diffHr < 24) return `${diffHr}h ago`;
   const diffDay = Math.floor(diffHr / 24);
   return `${diffDay}d ago`;
-}
-
-export function formatQuotaMetric(opts: {
-  usedPercent: number | null;
-  estimatedQuotaUsd: number | null;
-  creditsBalanceUsd?: number | null;
-  usingCredits?: boolean;
-  displayMode: DisplayMode;
-  privacyShield: boolean;
-}): string {
-  const {
-    usedPercent,
-    estimatedQuotaUsd,
-    creditsBalanceUsd,
-    usingCredits,
-    displayMode,
-    privacyShield,
-  } = opts;
-
-  if (displayMode === 'compact') {
-    if (usingCredits) return 'Credits';
-    if (usedPercent === null) return '—';
-    return `${Math.max(0, 100 - usedPercent)}%`;
-  }
-
-  if (usingCredits) {
-    const creditText =
-      creditsBalanceUsd !== null && creditsBalanceUsd !== undefined
-        ? `${formatCurrency(creditsBalanceUsd, privacyShield)} left`
-        : 'Active';
-    if (displayMode === 'percent') return '0% sub left';
-    if (displayMode === 'dollars') return creditText;
-    return `${creditText} · 0% sub`;
-  }
-
-  if (usedPercent === null) return 'Not synced';
-
-  const remainingPct = Math.max(0, 100 - usedPercent);
-  const hasUsd = estimatedQuotaUsd !== null && estimatedQuotaUsd > 0;
-  const remainingUsd = hasUsd ? (estimatedQuotaUsd! * remainingPct) / 100 : null;
-
-  if (displayMode === 'percent') {
-    return `${remainingPct}% left`;
-  }
-  if (displayMode === 'dollars') {
-    return remainingUsd !== null ? `${formatCurrency(remainingUsd, privacyShield)} left` : `${remainingPct}% left`;
-  }
-  // Default: 'both'
-  if (remainingUsd !== null) {
-    return `${formatCurrency(remainingUsd, privacyShield)} left · ${remainingPct}%`;
-  }
-  return `${remainingPct}% left`;
 }
 
 export function statusColorClasses(status: HealthStatus): {
@@ -146,25 +114,4 @@ export function formatShortEndDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
-
-export function formatPromoEndsIn(iso: string, nowMs: number): string {
-  const targetMs = Date.parse(iso);
-  if (!Number.isFinite(targetMs)) return '';
-  const diffMs = targetMs - nowMs;
-  const short = formatShortEndDate(iso);
-  if (diffMs <= 0) return `ended ${short}`;
-  const totalHours = Math.floor(diffMs / 3_600_000);
-  const days = Math.floor(totalHours / 24);
-  const hours = totalHours % 24;
-  if (days > 0) return `ends ${short} · ${days}d ${hours}h left`;
-  return `ends ${short} · ${hours}h left`;
-}
-
-export function isoToDatetimeLocalValue(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }

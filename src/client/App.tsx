@@ -13,6 +13,7 @@ import {
   saveManualSync,
   saveSettings,
 } from './lib/api.js';
+import { playQuotaChime } from './lib/sound.js';
 import { Header } from './components/Header.tsx';
 import { ProviderCard } from './components/ProviderCard.tsx';
 import { AgentDetailView, type DetailSection } from './components/AgentDetailView.tsx';
@@ -21,7 +22,8 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { ExportCardModal } from './components/ExportCardModal.tsx';
 import { PhoneConnectModal } from './components/PhoneConnectModal.tsx';
 
-const LIVE_CACHE_KEY = 'tokendeck_live_cache_v24';
+const LIVE_CACHE_KEY = 'tokendeck_live_cache_v27';
+const OLED_DIM_KEY = 'tokendeck_oled_dim';
 
 function readCachedLiveDashboard(): DashboardResponse | null {
   try {
@@ -42,6 +44,46 @@ function writeCachedLiveDashboard(data: DashboardResponse): void {
     localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify(data));
   } catch {
     // Ignore quota errors
+  }
+}
+
+function updateDynamicTabIndicator(data: DashboardResponse): void {
+  try {
+    let minLeft = 100;
+    let hasCredits = false;
+    let hasData = false;
+    for (const p of data.providers) {
+      if (p.credits.usingCredits) {
+        hasCredits = true;
+        minLeft = 0;
+        hasData = true;
+      } else if (p.subQuotas) {
+        for (const s of p.subQuotas) {
+          if (typeof s.usedPercent === 'number') {
+            hasData = true;
+            minLeft = Math.min(minLeft, Math.max(0, 100 - s.usedPercent));
+          }
+        }
+      } else if (typeof p.fiveHour.usedPercent === 'number') {
+        hasData = true;
+        minLeft = Math.min(minLeft, Math.max(0, 100 - p.fiveHour.usedPercent));
+      }
+    }
+
+    if (hasData) {
+      document.title = hasCredits ? 'Credits · tokendeck' : `${Math.round(minLeft)}% · tokendeck`;
+    } else {
+      document.title = 'tokendeck';
+    }
+
+    const accent = hasCredits || minLeft === 0 ? '#F87171' : minLeft <= 15 ? '#FBBF24' : '#34D399';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#09090B"/><rect x="7" y="7" width="18" height="18" rx="4" fill="${accent}"/></svg>`;
+    const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (link) {
+      link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    }
+  } catch {
+    // Ignore
   }
 }
 
@@ -88,6 +130,13 @@ export default function App() {
   const [isScanning, setIsScanning] = useState(false);
   const [installingHook, setInstallingHook] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [oledDim, setOledDim] = useState(() => {
+    try {
+      return localStorage.getItem(OLED_DIM_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -113,6 +162,9 @@ export default function App() {
   const notifyUser = useCallback(
     (title: string, body: string, tone: ToastMessage['tone']) => {
       pushToast(title, body, tone);
+      if (data?.settings.soundEnabled) {
+        playQuotaChime(tone === 'healthy' ? 'reset' : 'warning');
+      }
       if (
         typeof Notification !== 'undefined' &&
         Notification.permission === 'granted' &&
@@ -125,7 +177,7 @@ export default function App() {
         }
       }
     },
-    [pushToast],
+    [pushToast, data?.settings.soundEnabled],
   );
 
   const load = useCallback(async (demo: boolean, refresh = false) => {
@@ -147,13 +199,15 @@ export default function App() {
     load(demoMode);
   }, [demoMode, load]);
 
-  // Parent clock ticks every 30s; sub-hour countdowns tick locally inside LiveCountdown
+  useEffect(() => {
+    if (data) updateDynamicTabIndicator(data);
+  }, [data]);
+
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
 
-  // Real-time SSE updates when background `agy usage --json` finishes + 60s fallback poll
   useEffect(() => {
     if (demoMode) return;
     let source: EventSource | null = null;
@@ -188,6 +242,18 @@ export default function App() {
     }
   }, [pushToast]);
 
+  const toggleOledDim = useCallback(() => {
+    setOledDim((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(OLED_DIM_KEY, String(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -196,7 +262,6 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Screen Wake Lock keeps phone / secondary monitor awake during fullscreen or desk mode
   useEffect(() => {
     if (!isFullscreen && !isDeskMode) return;
     let sentinel: WakeLockSentinel | null = null;
@@ -208,7 +273,7 @@ export default function App() {
           sentinel = await navigator.wakeLock.request('screen');
         }
       } catch {
-        // Unsupported or blocked by power-saver mode
+        // Unsupported or blocked
       }
     };
 
@@ -395,10 +460,8 @@ export default function App() {
     ? detailSection === 'overview'
       ? selectedProvider.name
       : detailSection === 'sync'
-        ? 'Live Sync'
-        : detailSection === 'activity'
-          ? 'Activity'
-          : 'Plan & Credits'
+        ? 'Sync & Credits'
+        : 'Activity'
     : null;
 
   const handleBack = () => {
@@ -440,16 +503,19 @@ export default function App() {
 
   if (!data) return null;
 
+  const claude = data.providers.find((p) => p.id === 'anthropic') ?? null;
+  const codex = data.providers.find((p) => p.id === 'openai') ?? null;
+  const antigravity = data.providers.find((p) => p.id === 'antigravity') ?? null;
+
   const isHomeView = !selectedProvider;
 
   return (
     <div
       className={`flex w-full flex-col bg-[#09090B] text-[#FAFAFA] ${
         isHomeView ? 'h-dvh overflow-hidden' : 'min-h-dvh'
-      }`}
+      } ${oledDim ? 'oled-dim' : ''}`}
     >
       <Header
-        mode={data.mode}
         isRefreshing={isScanning || Boolean(data.refreshing)}
         isFullscreen={isFullscreen}
         showPhoneButton={!isPhoneClient}
@@ -480,11 +546,36 @@ export default function App() {
         </main>
       ) : (
         <main className="flex min-h-0 w-full flex-1 flex-col p-2 sm:p-3 lg:p-4 xl:p-5 [@media(max-height:520px)]:p-1.5">
-          <div className="view-slide-back grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1.08fr)_minmax(0,1fr)] gap-2 sm:grid-cols-3 sm:grid-rows-1 sm:gap-3 lg:gap-4 [@media(max-height:520px)]:gap-2">
-            {data.providers.map((provider) => (
+          {/* 50/50 Split Balanced Deck: Left (4 bars: Claude Code + Codex) | Right (4 bars: Antigravity) */}
+          <div className="view-slide-back grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.08fr)] gap-2 sm:grid-cols-2 sm:grid-rows-1 sm:gap-3 lg:gap-4 [@media(max-height:520px)]:gap-2">
+            <div className="contents sm:grid sm:h-full sm:min-h-0 sm:grid-rows-2 sm:gap-3 lg:gap-4 [@media(max-height:520px)]:gap-2">
+              {claude && (
+                <ProviderCard
+                  provider={claude}
+                  privacyShield={data.settings.privacyShield}
+                  isDemo={data.mode === 'demo'}
+                  nowMs={nowMs}
+                  installingHook={installingHook}
+                  onOpen={handleOpenProvider}
+                  onInstallClaudeHook={handleInstallClaudeHook}
+                />
+              )}
+              {codex && (
+                <ProviderCard
+                  provider={codex}
+                  privacyShield={data.settings.privacyShield}
+                  isDemo={data.mode === 'demo'}
+                  nowMs={nowMs}
+                  installingHook={installingHook}
+                  onOpen={handleOpenProvider}
+                  onInstallClaudeHook={handleInstallClaudeHook}
+                />
+              )}
+            </div>
+
+            {antigravity && (
               <ProviderCard
-                key={provider.id}
-                provider={provider}
+                provider={antigravity}
                 privacyShield={data.settings.privacyShield}
                 isDemo={data.mode === 'demo'}
                 nowMs={nowMs}
@@ -492,27 +583,22 @@ export default function App() {
                 onOpen={handleOpenProvider}
                 onInstallClaudeHook={handleInstallClaudeHook}
               />
-            ))}
+            )}
           </div>
-
-          {!isFullscreen && !isDeskMode && (
-            <p className="mt-2.5 hidden shrink-0 text-center font-mono text-[10.5px] text-zinc-600 lg:block [@media(max-height:520px)]:hidden">
-              {data.mode === 'demo'
-                ? 'Demo data · click any agent to inspect'
-                : '100% local · click any agent for sync & activity'}
-            </p>
-          )}
         </main>
       )}
 
       <SettingsDrawer
         open={settingsOpen}
         mode={data.mode}
+        data={data}
         settings={data.settings}
         privacyShield={data.settings.privacyShield}
+        oledDim={oledDim}
         onClose={() => setSettingsOpen(false)}
         onToggleDemo={toggleDemo}
         onTogglePrivacy={handleTogglePrivacy}
+        onToggleOledDim={toggleOledDim}
         onSaveSettings={handleSaveSettings}
         onTestAlert={() =>
           notifyUser('tokendeck test alert', 'Low quota and reset notifications work.', 'healthy')

@@ -6,20 +6,7 @@ export type SyncCapability = 'auto' | 'hybrid' | 'manual';
 
 export type SyncMode = 'auto_synced' | 'local_manual' | 'manual';
 
-export type DisplayMode = 'both' | 'percent' | 'dollars' | 'compact';
-
 export type HealthStatus = 'healthy' | 'warning' | 'depleted' | 'credits' | 'unknown';
-
-export interface ModelPricingRate {
-  /** USD per 1M uncached input tokens */
-  input: number;
-  /** USD per 1M output tokens */
-  output: number;
-  /** USD per 1M cache read tokens */
-  cacheRead: number;
-  /** USD per 1M cache write tokens */
-  cacheWrite: number;
-}
 
 export interface TokenBreakdown {
   input: number;
@@ -34,7 +21,6 @@ export interface DailyActivity {
   date: string;
   tokens: number;
   sessions: number;
-  apiValueUsd: number;
 }
 
 export interface SubQuotaState {
@@ -83,8 +69,6 @@ export interface LocalAdapterScanResult {
   tokens5h: TokenBreakdown;
   tokens7d: TokenBreakdown;
   tokensLifetime: TokenBreakdown;
-  apiValue5hUsd: number;
-  apiValue7dUsd: number;
   /** 10 buckets of 30 minutes each for the rolling 5-hour window */
   sparkline5h: number[];
   /** Tokens per hour estimated from recent active buckets */
@@ -114,7 +98,6 @@ export interface LocalAdapterScanResult {
 
 export interface ProviderAdapterContext {
   customPath: string | null;
-  pricing: Record<string, ModelPricingRate>;
   nowMs: number;
 }
 
@@ -135,7 +118,6 @@ export interface ProviderManualState {
   weeklyResetsAt?: string | null;
   creditsBalanceUsd?: number | null;
   usingCreditsOverride?: boolean | null;
-  monthlySubUsd?: number | null;
   planLabel?: string | null;
   subQuotas?: Record<
     string,
@@ -147,23 +129,7 @@ export interface ProviderManualState {
       estimatedQuotaUsd?: number | null;
     }
   >;
-  displayModeOverride?: DisplayMode | null;
   updatedAt?: string | null;
-}
-
-export type TaskId = 'coding' | 'ui_ux' | 'brainstorming' | 'research';
-
-export interface RoutingRule {
-  taskId: TaskId;
-  label: string;
-  primaryTool: string;
-  primaryProvider: ProviderId;
-  primarySubQuota?: string;
-  fallbacks: Array<{
-    tool: string;
-    provider: ProviderId;
-    subQuota?: string;
-  }>;
 }
 
 export interface PromoRule {
@@ -184,16 +150,11 @@ export interface ActivePromoView {
 }
 
 export interface AppSettings {
-  detailedMode: boolean;
-  displayMode: DisplayMode;
   privacyShield: boolean;
   alertsEnabled: boolean;
+  soundEnabled: boolean;
   warningThresholdPercent: number;
-  githubHandle: string;
   customPaths: Partial<Record<ProviderId, string>>;
-  monthlySubUsd: Record<ProviderId, number>;
-  pricing: Record<string, ModelPricingRate>;
-  routingRules: RoutingRule[];
   promos: PromoRule[];
 }
 
@@ -220,9 +181,6 @@ export interface ProviderView {
   tokens5h: TokenBreakdown;
   tokens7d: TokenBreakdown;
   tokensLifetime: TokenBreakdown;
-  apiValue7dUsd: number;
-  monthlySubUsd: number;
-  estimatedSavingsMonthlyUsd: number;
   sparkline5h: number[];
   burnRateTokensPerHour: number;
   paceLabel: string | null;
@@ -230,49 +188,10 @@ export interface ProviderView {
   topModel: string | null;
   daily7d: DailyActivity[];
   dailyHistory: DailyActivity[];
-  displayModeOverride: DisplayMode | null;
   manualUpdatedAt: string | null;
   activePromo: ActivePromoView | null;
   hookStatus?: ClaudeHookStatus | null;
   note: string | null;
-}
-
-export interface RoutingRecommendation {
-  taskId: TaskId;
-  label: string;
-  recommendedTool: string;
-  recommendedProvider: ProviderId;
-  recommendedSubQuota?: string;
-  recommendedRemainingPercent: number | null;
-  recommendedStatus: HealthStatus;
-  isFallback: boolean;
-  primaryTool: string;
-  primaryProvider: ProviderId;
-  primaryStatus: HealthStatus;
-  primaryResetsAt: string | null;
-  reason: string;
-}
-
-export interface DashboardSummary {
-  mostUsed: {
-    providerId: ProviderId;
-    name: string;
-    metricLabel: string;
-    usedPercent: number | null;
-  } | null;
-  readyUnused: {
-    providerId: ProviderId;
-    name: string;
-    remainingPercent: number | null;
-    metricLabel: string;
-  } | null;
-  totalApiValue7dUsd: number;
-  totalEstimatedMonthlyApiUsd: number;
-  totalMonthlySubUsd: number;
-  totalNetSavingsMonthlyUsd: number;
-  activeAlertsCount: number;
-  creditsBurningCount: number;
-  topModel: string | null;
 }
 
 export interface DashboardResponse {
@@ -280,8 +199,6 @@ export interface DashboardResponse {
   generatedAt: string;
   refreshing?: boolean;
   providers: ProviderView[];
-  routing: RoutingRecommendation[];
-  summary: DashboardSummary;
   settings: AppSettings;
   dataFilePath: string;
 }
@@ -318,4 +235,12 @@ export interface PhoneBridgeStatus {
   adbDevices: AdbDevice[];
   usbReversed: boolean;
   usbUrl: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  repoUrl: string;
+  error?: string;
 }

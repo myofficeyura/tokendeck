@@ -3,7 +3,6 @@ import {
   BarChart3,
   CheckCircle2,
   ChevronRight,
-  CreditCard,
   ExternalLink,
   Plug,
   RefreshCw,
@@ -19,7 +18,7 @@ import {
 } from '../lib/format.js';
 import { QuotaBar } from './QuotaBar.tsx';
 
-export type DetailSection = 'overview' | 'sync' | 'activity' | 'plan';
+export type DetailSection = 'overview' | 'sync' | 'activity';
 type ActivityRange = '7d' | '30d' | 'lifetime' | 'custom';
 
 interface AgentDetailViewProps {
@@ -154,7 +153,7 @@ export function AgentDetailView({
     }
   };
 
-  // Level 3: Live Sync & Calibrate (NO Quick Set Remaining buttons)
+  // Level 2: Merged Sync & Credits (fewer taps!)
   if (section === 'sync') {
     return (
       <div className="view-slide-in space-y-4">
@@ -183,7 +182,7 @@ export function AgentDetailView({
                   <div className="text-xs leading-relaxed text-zinc-300">
                     <p className="font-medium text-zinc-100">Official hook active</p>
                     <p className="text-zinc-500">
-                      Every Claude Code prompt refreshes your exact 5h &amp; weekly % automatically — even after a manual paste.
+                      Every Claude Code prompt refreshes your exact 5h &amp; weekly % automatically.
                       {provider.hookStatus.lastUpdatedAt &&
                         ` Last live ping: ${formatRelativeTime(provider.hookStatus.lastUpdatedAt, nowMs)}.`}
                     </p>
@@ -225,14 +224,11 @@ export function AgentDetailView({
               </a>
             )}
           </div>
-          <p className="text-xs text-zinc-500">
-            Optional one-time sync — your next live prompt automatically takes over again.
-          </p>
           <textarea
             rows={3}
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            placeholder='Paste from /usage (e.g. "64% used · resets in 2h 14m · weekly 42%")'
+            placeholder='Paste from /usage (e.g. "5h 13% used resets in 2h · Weekly 41% Resets Tue 11:00 PM")'
             className="w-full resize-none rounded-xl border border-white/10 bg-[#09090B] px-3 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-500"
           />
           {parsed.summary.length > 0 && (
@@ -258,19 +254,75 @@ export function AgentDetailView({
             </div>
           )}
         </div>
+
+        {/* Plan, Credits & Custom Log Path */}
+        <form onSubmit={handleSavePlan} className="rounded-2xl border border-white/10 bg-[#111114] p-5 space-y-4">
+          <h3 className="text-sm font-semibold text-zinc-100">Plan, Credits &amp; Path</h3>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="text-xs font-medium text-zinc-400">Plan Label</label>
+              <input
+                type="text"
+                value={planInput}
+                onChange={(e) => setPlanInput(e.target.value)}
+                placeholder="Pro / Plus / Max"
+                className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-zinc-400">Extra Credits ($)</label>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={creditsInput}
+                onChange={(e) => setCreditsInput(e.target.value)}
+                placeholder="0.00"
+                className={`mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-sm text-zinc-100 outline-none focus:border-zinc-500 ${
+                  privacyShield ? 'privacy-blur' : 'privacy-clear'
+                }`}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-zinc-400">Local Log Path (optional)</label>
+            <input
+              type="text"
+              value={pathInput}
+              onChange={(e) => setPathInput(e.target.value)}
+              placeholder={provider.pathsChecked[0] ?? ''}
+              className={`mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-zinc-500 ${
+                privacyShield ? 'privacy-blur' : 'privacy-clear'
+              }`}
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full rounded-xl bg-zinc-100 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
+          >
+            {saving ? 'Saving…' : 'Save Settings'}
+          </button>
+        </form>
       </div>
     );
   }
 
-  // Level 3: Activity & Tokens (7D / 30D / Lifetime / Custom with BOTH tokens & sessions)
+  // Level 2: Activity & Tokens (with compact velocity sparkline)
   if (section === 'activity') {
     const maxScore = Math.max(
       1,
       ...filteredHistory.map((d) => (d.tokens > 0 ? d.tokens : d.sessions)),
     );
+    const sparkValues = provider.sparkline5h.length > 0 ? provider.sparkline5h : [];
+    const sparkMax = Math.max(1, ...sparkValues);
+
     return (
       <div className="view-slide-in space-y-4">
-        {/* Range Switcher */}
         <div className="rounded-2xl border border-white/10 bg-[#111114] p-4 space-y-3">
           <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/8 bg-[#09090B] p-1">
             {(
@@ -319,7 +371,6 @@ export function AgentDetailView({
             </div>
           )}
 
-          {/* Range Totals */}
           <div className="grid grid-cols-2 gap-3 pt-1">
             <div className="rounded-xl border border-white/8 bg-[#09090B] px-3.5 py-2.5">
               <p className="text-[10.5px] uppercase tracking-wider text-zinc-500">Tokens</p>
@@ -334,9 +385,39 @@ export function AgentDetailView({
               </p>
             </div>
           </div>
+
+          {/* 5-hour Token Velocity Sparkline */}
+          {sparkValues.some((v) => v > 0) && (
+            <div className="rounded-xl border border-white/8 bg-[#09090B] px-3.5 py-3">
+              <div className="mb-2 flex items-center justify-between font-mono text-[10.5px]">
+                <span className="text-zinc-500">5h token velocity (30m buckets)</span>
+                <span className="text-[#6EE7B7]">
+                  {formatTokens(provider.burnRateTokensPerHour)}/hr
+                </span>
+              </div>
+              <svg viewBox="0 0 200 38" className="h-9 w-full" aria-label="5-hour token velocity sparkline">
+                {sparkValues.map((v, i) => {
+                  const barH = Math.max(v > 0 ? 4 : 2, Math.round((v / sparkMax) * 34));
+                  const x = i * 20 + 2;
+                  const y = 36 - barH;
+                  return (
+                    <rect
+                      key={i}
+                      x={x}
+                      y={y}
+                      width={15}
+                      height={barH}
+                      rx={3}
+                      fill={v > 0 ? '#34D399' : '#27272A'}
+                      fillOpacity={v > 0 ? 0.85 : 0.6}
+                    />
+                  );
+                })}
+              </svg>
+            </div>
+          )}
         </div>
 
-        {/* Daily Breakdown: BOTH tokens & sessions on every row */}
         <div className="rounded-2xl border border-white/10 bg-[#111114] p-5">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
             Daily Breakdown ({filteredHistory.length} days)
@@ -383,63 +464,7 @@ export function AgentDetailView({
     );
   }
 
-  // Level 3: Plan, Credits & Custom Path
-  if (section === 'plan') {
-    return (
-      <form onSubmit={handleSavePlan} className="view-slide-in space-y-4">
-        <div className="rounded-2xl border border-white/10 bg-[#111114] p-5 space-y-4">
-          <div>
-            <label className="text-xs font-medium text-zinc-400">Plan Label</label>
-            <input
-              type="text"
-              value={planInput}
-              onChange={(e) => setPlanInput(e.target.value)}
-              placeholder="Pro / Plus / Max"
-              className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-zinc-400">Extra Credits Balance ($)</label>
-            <input
-              type="number"
-              min={0}
-              step="0.01"
-              value={creditsInput}
-              onChange={(e) => setCreditsInput(e.target.value)}
-              placeholder="0.00"
-              className={`mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-sm text-zinc-100 outline-none focus:border-zinc-500 ${
-                privacyShield ? 'privacy-blur' : 'privacy-clear'
-              }`}
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-zinc-400">Local Log Path (optional)</label>
-            <input
-              type="text"
-              value={pathInput}
-              onChange={(e) => setPathInput(e.target.value)}
-              placeholder={provider.pathsChecked[0] ?? ''}
-              className={`mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-zinc-500 ${
-                privacyShield ? 'privacy-blur' : 'privacy-clear'
-              }`}
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full rounded-xl bg-zinc-100 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
-          >
-            {saving ? 'Saving…' : 'Save Changes'}
-          </button>
-        </div>
-      </form>
-    );
-  }
-
-  // Level 2 Overview: Calm summary + lifetime tokens & sessions + Phone-Settings rows
+  // Level 1 Overview: Calm summary + 2 clean menu rows
   return (
     <div className="view-slide-in space-y-5">
       <div className={`rounded-2xl border bg-[#111114] p-6 ${colors.border}`}>
@@ -531,7 +556,7 @@ export function AgentDetailView({
         )}
       </div>
 
-      {/* Phone-Settings Grouped Menu */}
+      {/* 2 Clean Grouped Rows (Merged Sync & Credits + Activity) */}
       <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
         <button
           type="button"
@@ -543,8 +568,8 @@ export function AgentDetailView({
               <RefreshCw className="h-4 w-4" />
             </span>
             <div>
-              <p className="text-sm font-medium text-zinc-100">Live Sync &amp; Calibrate</p>
-              <p className="text-xs text-zinc-500">{syncMechanismLabel}</p>
+              <p className="text-sm font-medium text-zinc-100">Sync &amp; Credits</p>
+              <p className="text-xs text-zinc-500">Live hook, paste, tier &amp; balance</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -553,7 +578,7 @@ export function AgentDetailView({
                 showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-400'
               }`}
             >
-              {provider.syncLabel}
+              {provider.planLabel ?? provider.syncLabel}
             </span>
             <ChevronRight className="h-4 w-4 text-zinc-600" />
           </div>
@@ -570,38 +595,12 @@ export function AgentDetailView({
             </span>
             <div>
               <p className="text-sm font-medium text-zinc-100">Activity &amp; Tokens</p>
-              <p className="text-xs text-zinc-500">7D · 30D · Lifetime · Custom</p>
+              <p className="text-xs text-zinc-500">Velocity · 7D · 30D · Lifetime · Custom</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
               {formatTokens(provider.tokensLifetime.total)} · {provider.sessionCountLifetime}s
-            </span>
-            <ChevronRight className="h-4 w-4 text-zinc-600" />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSectionChange('plan')}
-          className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.04]"
-        >
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-300">
-              <CreditCard className="h-4 w-4" />
-            </span>
-            <div>
-              <p className="text-sm font-medium text-zinc-100">Plan &amp; Credits</p>
-              <p className="text-xs text-zinc-500">Tier, extra balance &amp; log path</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`font-mono text-[11px] text-zinc-400 ${
-                privacyShield ? 'privacy-blur' : 'privacy-clear'
-              }`}
-            >
-              {provider.planLabel ?? 'Default'}
             </span>
             <ChevronRight className="h-4 w-4 text-zinc-600" />
           </div>

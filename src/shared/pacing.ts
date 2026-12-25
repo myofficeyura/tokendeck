@@ -9,6 +9,8 @@ export interface BarPacingState {
   underpaceWarning: boolean;
   /** Projected % used by the time the window resets at current average pace */
   projectedFinalPercent: number | null;
+  /** Estimated minutes until hitting 100% if current pace exceeds remaining window */
+  etaMinutesToFull: number | null;
 }
 
 export function computeBarPacing(opts: {
@@ -21,11 +23,13 @@ export function computeBarPacing(opts: {
   const { usedPercent, resetsAt, windowMinutes, usingCredits = false, nowMs = Date.now() } = opts;
 
   let elapsedPercent: number | null = null;
+  let remainingMinutes: number | null = null;
   if (resetsAt && windowMinutes > 0) {
     const resetMs = Date.parse(resetsAt);
     if (Number.isFinite(resetMs)) {
       const windowMs = windowMinutes * 60_000;
       const remainingMs = Math.max(0, resetMs - nowMs);
+      remainingMinutes = remainingMs / 60_000;
       elapsedPercent = Math.min(100, Math.max(0, ((windowMs - remainingMs) / windowMs) * 100));
     }
   }
@@ -63,10 +67,30 @@ export function computeBarPacing(opts: {
     }
   }
 
+  let etaMinutesToFull: number | null = null;
+  if (
+    usedPercent !== null &&
+    usedPercent >= 5 &&
+    usedPercent < 100 &&
+    !usingCredits &&
+    elapsedPercent !== null &&
+    elapsedPercent >= 3 &&
+    remainingMinutes !== null &&
+    windowMinutes > 0
+  ) {
+    const elapsedMinutes = (elapsedPercent / 100) * windowMinutes;
+    const ratePctPerMin = usedPercent / Math.max(0.5, elapsedMinutes);
+    const eta = (100 - usedPercent) / ratePctPerMin;
+    if (Number.isFinite(eta) && eta > 0 && eta < remainingMinutes * 0.95) {
+      etaMinutesToFull = Math.round(eta);
+    }
+  }
+
   return {
     elapsedPercent,
     paceColor,
     underpaceWarning,
     projectedFinalPercent,
+    etaMinutesToFull,
   };
 }

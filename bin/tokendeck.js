@@ -11,13 +11,15 @@ let openBrowser = true;
 let demo = false;
 let lan = false;
 let usb = false;
+let tray = false;
+let checkUpdateOnly = false;
 let installHookOnly = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   if (arg === '--help' || arg === '-h') {
     console.log(`
-tokendeck — 100% local-first live quota dashboard for Claude Code, Antigravity & Codex
+tokendeck — 100% local-first live quota dashboard for Claude Code, Codex & Antigravity
 
 Usage:
   tokendeck [options]
@@ -26,7 +28,9 @@ Options:
   --port <number>        Port to bind on 127.0.0.1 (default: 3847)
   --demo                 Launch directly in Demo Mode
   --lan                  Enable read-only Wi-Fi access for a second phone
-  --usb                  Connect plugged-in Android phone via USB (adb reverse)
+  --usb                  Connect plugged-in Android phone over USB (adb reverse)
+  --tray                 Launch native Windows system tray indicator
+  --check-update         Check GitHub for a newer version and exit
   --no-open              Do not open the browser automatically
   --install-claude-hook  Install the official Claude Code statusLine hook and exit
   -h, --help             Show this help message
@@ -50,6 +54,10 @@ Options:
     lan = true;
   } else if (arg === '--usb') {
     usb = true;
+  } else if (arg === '--tray') {
+    tray = true;
+  } else if (arg === '--check-update') {
+    checkUpdateOnly = true;
   } else if (arg === '--install-claude-hook') {
     installHookOnly = true;
   }
@@ -96,7 +104,20 @@ function launchBrowser(targetUrl) {
   }
 }
 
-const { startServer } = await import(new URL(`file://${serverEntry.replace(/\\/g, '/')}`).href);
+const { startServer, checkForUpdates } = await import(new URL(`file://${serverEntry.replace(/\\/g, '/')}`).href);
+
+if (checkUpdateOnly) {
+  const res = await checkForUpdates();
+  if (res.updateAvailable) {
+    console.log(`\n  Update available: v${res.currentVersion} -> v${res.latestVersion}`);
+    console.log(`  Run: npx --yes github:myofficeyura/tokendeck\n`);
+  } else if (res.error) {
+    console.log(`\n  Could not check updates: ${res.error}\n`);
+  } else {
+    console.log(`\n  You are up to date (v${res.currentVersion}).\n`);
+  }
+  process.exit(0);
+}
 
 try {
   const { server, url, lanUrls, usbMessage } = await startServer({
@@ -108,12 +129,21 @@ try {
   });
   const finalUrl = demo ? `${url}/?demo=true` : url;
   console.log(`\n  tokendeck running at ${finalUrl}`);
-  console.log(`  Claude Code · Antigravity · Codex — 100% local-only (127.0.0.1)`);
+  console.log(`  Claude Code · Codex · Antigravity — 100% local-only (127.0.0.1)`);
   if (lanUrls.length > 0) {
     console.log(`  Phone Wi-Fi (read-only): ${lanUrls[0]}`);
   }
   if (usbMessage) {
     console.log(`  Phone USB: ${usbMessage}`);
+  }
+
+  let trayStop = () => {};
+  if (tray) {
+    const trayEntry = path.resolve(__dirname, '..', 'dist', 'server', 'tray.js');
+    const { launchSystemTray } = await import(new URL(`file://${trayEntry.replace(/\\/g, '/')}`).href);
+    const t = launchSystemTray(port);
+    console.log(`  Tray: ${t.message}`);
+    trayStop = t.stop;
   }
   console.log('');
 
@@ -122,6 +152,7 @@ try {
   }
 
   const shutdown = () => {
+    trayStop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 1500).unref();
   };

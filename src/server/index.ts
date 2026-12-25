@@ -3,9 +3,57 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AppSettings, ProviderId, ProviderManualState } from '../shared/types.js';
+import type { AppSettings, ProviderId, ProviderManualState, UpdateCheckResult } from '../shared/types.js';
 import { getClaudeHookStatus, installClaudeHook } from './claudeHook.js';
 import { PhoneBridgeManager } from './phoneBridge.js';
+
+export const APP_VERSION = '2.7.0';
+const REPO_URL = 'https://github.com/myofficeyura/tokendeck';
+const REMOTE_PKG_URL = 'https://raw.githubusercontent.com/myofficeyura/tokendeck/main/package.json';
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  try {
+    const res = await fetch(REMOTE_PKG_URL, {
+      signal: AbortSignal.timeout(3500),
+      headers: { 'User-Agent': 'tokendeck' },
+    });
+    if (!res.ok) {
+      return {
+        currentVersion: APP_VERSION,
+        latestVersion: null,
+        updateAvailable: false,
+        repoUrl: REPO_URL,
+        error: `GitHub returned ${res.status}`,
+      };
+    }
+    const pkg = (await res.json()) as { version?: string };
+    const latest = typeof pkg.version === 'string' ? pkg.version : null;
+    const updateAvailable = latest !== null && compareSemver(latest, APP_VERSION) > 0;
+    return {
+      currentVersion: APP_VERSION,
+      latestVersion: latest,
+      updateAvailable,
+      repoUrl: REPO_URL,
+    };
+  } catch {
+    return {
+      currentVersion: APP_VERSION,
+      latestVersion: null,
+      updateAvailable: false,
+      repoUrl: REPO_URL,
+      error: 'Unable to reach GitHub right now.',
+    };
+  }
+}
 import {
   getDashboard,
   getLocalPathsInfo,
@@ -73,7 +121,12 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   };
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, localOnly: true, version: '2.6.0', defaultDemo });
+    res.json({ ok: true, localOnly: true, version: APP_VERSION, defaultDemo });
+  });
+
+  app.get('/api/check-update', requireHostOnly, async (_req, res) => {
+    const result = await checkForUpdates();
+    res.json(result);
   });
 
   app.get('/api/events', (req, res) => {
@@ -186,10 +239,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
       const patch = (req.body?.patch ?? req.body ?? {}) as Partial<AppSettings>;
       const demo = req.body?.demo === true;
       updateSettings(patch);
-      if (patch.customPaths || patch.pricing) {
+      if (patch.customPaths) {
         invalidateScanCache();
       }
-      const data = await getDashboard({ demo, forceScan: Boolean(patch.customPaths || patch.pricing) });
+      const data = await getDashboard({ demo, forceScan: Boolean(patch.customPaths) });
       res.json(data);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save settings' });

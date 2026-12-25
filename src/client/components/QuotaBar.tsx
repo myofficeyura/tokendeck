@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react';
 import { computeBarPacing, type PaceColor } from '../../shared/pacing.js';
-import { formatCountdown, formatCurrency } from '../lib/format.js';
+import { formatCountdown, formatCurrency, formatEtaMinutes } from '../lib/format.js';
 
 interface QuotaBarProps {
   label: string;
@@ -83,7 +83,7 @@ function LiveCountdown({
     return (
       <span
         className={className}
-        title="No reset timestamp recorded yet. Run one prompt or paste the reset time in Live Sync to show the live countdown and timeline mark."
+        title="No reset timestamp recorded yet. Run one prompt or paste the reset time in Sync & Credits."
       >
         <span className="hidden lg:inline">Run a prompt to sync reset</span>
         <span className="lg:hidden">Sync reset time</span>
@@ -125,15 +125,15 @@ export const QuotaBar = memo(function QuotaBar({
   const leftPct = usedPercent === null ? null : Math.max(0, 100 - clampedUsed);
 
   return (
-    <div className="space-y-0.5 sm:space-y-1 xl:space-y-2 [@media(max-height:520px)]:space-y-0.5">
-      <div className="flex items-baseline justify-between gap-1">
-        <span className="shrink-0 whitespace-nowrap text-[10px] font-medium text-zinc-400 sm:text-[11px] xl:text-[13px] [@media(max-height:520px)]:text-[9.5px]">
+    <div className="space-y-1 sm:space-y-1.5 xl:space-y-2 [@media(max-height:520px)]:space-y-0.5">
+      <div className="flex items-baseline justify-between gap-1.5">
+        <span className="shrink-0 whitespace-nowrap text-[11.5px] font-medium text-zinc-400 sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[11px]">
           {label}
         </span>
 
         {usingCredits ? (
           <span
-            className={`whitespace-nowrap font-mono text-[10px] font-semibold text-[#F87171] tabular-nums sm:text-[11px] xl:text-[13.5px] [@media(max-height:520px)]:text-[9.5px] ${
+            className={`whitespace-nowrap font-mono text-[11.5px] font-semibold text-[#F87171] tabular-nums sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[11px] ${
               privacyShield ? 'privacy-blur' : 'privacy-clear'
             }`}
           >
@@ -141,17 +141,17 @@ export const QuotaBar = memo(function QuotaBar({
             {creditsBalanceUsd !== null ? ` · ${formatCurrency(creditsBalanceUsd, privacyShield)}` : ''}
           </span>
         ) : usedPercent === null ? (
-          <span className="font-mono text-[10.5px] text-zinc-500 xl:text-[13px]">—</span>
+          <span className="font-mono text-[11.5px] text-zinc-500 xl:text-[13.5px]">—</span>
         ) : (
           <div className="flex shrink-0 items-baseline gap-1 whitespace-nowrap font-mono tabular-nums lg:gap-1.5">
             <span
-              className={`text-[10px] font-semibold sm:text-[11px] xl:text-[13.5px] [@media(max-height:520px)]:text-[9.5px] ${colors.text}`}
+              className={`text-[11.5px] font-semibold sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[11px] ${colors.text}`}
             >
               {clampedUsed}%
               <span className={compact ? 'hidden sm:inline' : ''}> used</span>
             </span>
             <span
-              className={`text-[9.5px] text-zinc-500 xl:text-[12px] [@media(max-height:520px)]:text-[9px] ${
+              className={`text-[10.5px] text-zinc-500 lg:text-[11.5px] xl:text-[12.5px] [@media(max-height:520px)]:text-[10px] ${
                 compact ? 'hidden sm:inline' : ''
               }`}
             >
@@ -162,7 +162,7 @@ export const QuotaBar = memo(function QuotaBar({
       </div>
 
       <div
-        className="relative h-[5px] w-full rounded-full bg-white/[0.08] sm:h-[7px] xl:h-[9px] [@media(max-height:520px)]:h-[5px]"
+        className="relative h-[7px] w-full rounded-full bg-white/[0.08] sm:h-[8px] xl:h-[9px] [@media(max-height:520px)]:h-[6px]"
         title={
           pacing.elapsedPercent !== null
             ? `Time elapsed: ${Math.round(pacing.elapsedPercent)}% · Used: ${usedPercent ?? 0}%`
@@ -191,7 +191,7 @@ export const QuotaBar = memo(function QuotaBar({
         ) : null}
       </div>
 
-      <div className="flex items-center justify-between gap-1 font-mono text-[9px] tabular-nums sm:text-[10px] xl:text-[11.5px] [@media(max-height:520px)]:text-[8.5px]">
+      <div className="flex items-center justify-between gap-1.5 font-mono text-[10.5px] tabular-nums sm:text-[11px] lg:text-[11.5px] xl:text-[12px] [@media(max-height:520px)]:text-[10px]">
         <LiveCountdown
           resetsAt={resetsAt}
           usedPercent={usedPercent}
@@ -204,16 +204,24 @@ export const QuotaBar = memo(function QuotaBar({
           }
         />
 
-        {pacing.underpaceWarning && (
+        {pacing.etaMinutesToFull !== null ? (
           <span
-            className={`truncate whitespace-nowrap text-[9px] font-medium text-[#F87171]/90 xl:text-[11px] [@media(max-height:520px)]:text-[8.5px] ${
+            className={`truncate whitespace-nowrap text-[10px] font-medium xl:text-[11px] [@media(max-height:520px)]:text-[9.5px] ${
+              pacing.paceColor === 'danger' ? 'text-[#F87171]' : 'text-[#FBBF24]'
+            } ${compact ? 'hidden sm:inline' : ''}`}
+          >
+            {formatEtaMinutes(pacing.etaMinutesToFull)}
+          </span>
+        ) : pacing.underpaceWarning ? (
+          <span
+            className={`truncate whitespace-nowrap text-[10px] font-medium text-[#F87171]/90 xl:text-[11px] [@media(max-height:520px)]:text-[9.5px] ${
               compact ? 'hidden sm:inline' : ''
             }`}
           >
             <span className="hidden lg:inline">Won&apos;t finish in time</span>
             <span className="lg:hidden">Behind pace</span>
           </span>
-        )}
+        ) : null}
       </div>
     </div>
   );

@@ -1,6 +1,5 @@
 import type {
   DashboardResponse,
-  DashboardSummary,
   HealthStatus,
   LocalAdapterScanResult,
   LocalPathInfo,
@@ -10,7 +9,6 @@ import type {
   SubQuotaState,
   SyncMode,
 } from '../../shared/types.js';
-import { computeRoutingRecommendations } from '../../shared/routing.js';
 import { getActivePromo } from '../../shared/promos.js';
 import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
@@ -101,12 +99,6 @@ export function mergeProvider(
   const meta = PROVIDER_META[scan.providerId];
   const manual = state.manual[scan.providerId] ?? {};
   const threshold = state.settings.warningThresholdPercent;
-
-  const monthlySubUsd =
-    typeof manual.monthlySubUsd === 'number'
-      ? manual.monthlySubUsd
-      : state.settings.monthlySubUsd[scan.providerId] ?? 20;
-
   const activePromo = getActivePromo(scan.providerId, state.settings.promos, nowMs);
 
   const manualUpdatedMs = manual.updatedAt ? Date.parse(manual.updatedAt) : -1;
@@ -116,10 +108,6 @@ export function mergeProvider(
   const hookStatus = scan.providerId === 'anthropic' ? getClaudeHookStatus() : null;
   const liveClaude = scan.providerId === 'anthropic' ? readClaudeLiveQuota() : null;
 
-  // Timestamp-based priority so live official sources ALWAYS overwrite an older manual paste:
-  // - Claude Code: whenever claude_live.json was updated after manual.updatedAt, live wins immediately.
-  // - Codex: whenever the latest rollout log activity is newer than manual.updatedAt, live wins.
-  // - Antigravity: official `agy usage --json` always wins unless user manually calibrated in the last 5 min.
   const liveSourceUpdatedMs =
     scan.providerId === 'anthropic'
       ? liveClaude?.updatedAt
@@ -176,7 +164,6 @@ export function mergeProvider(
       ? manual.usingCreditsOverride
       : Boolean(effectiveFiveHourPct !== null && effectiveFiveHourPct >= 100 && hasCredits);
 
-  // Sub-quotas (Antigravity: Gemini Models & Claude / GPT Models, with BOTH 5h & weekly limits)
   let subQuotas: SubQuotaState[] | null = null;
   let hasExactSubQuotas = false;
   if (scan.providerId === 'antigravity') {
@@ -250,10 +237,6 @@ export function mergeProvider(
     syncLabel = 'Manual';
   }
 
-  const estimatedMonthlyApiUsd = scan.apiValue7dUsd * 4.28;
-  const estimatedSavingsMonthlyUsd = Number(
-    Math.max(0, estimatedMonthlyApiUsd - monthlySubUsd).toFixed(2),
-  );
   const planLabel = manual.planLabel ?? scan.planType ?? null;
 
   return {
@@ -296,9 +279,6 @@ export function mergeProvider(
     tokens5h: scan.tokens5h,
     tokens7d: scan.tokens7d,
     tokensLifetime: scan.tokensLifetime,
-    apiValue7dUsd: scan.apiValue7dUsd,
-    monthlySubUsd,
-    estimatedSavingsMonthlyUsd,
     sparkline5h: scan.sparkline5h,
     burnRateTokensPerHour: scan.burnRateTokensPerHour,
     paceLabel: estimatePaceLabel(
@@ -311,92 +291,12 @@ export function mergeProvider(
     topModel: scan.topModel,
     daily7d: scan.daily7d,
     dailyHistory: scan.dailyHistory,
-    displayModeOverride: manual.displayModeOverride ?? null,
     manualUpdatedAt: manual.updatedAt ?? null,
     activePromo,
     hookStatus,
     note: activePromo
       ? `${activePromo.label} active (${activePromo.multiplier}x limit · auto-reverts after ${new Date(activePromo.endsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}).${scan.note ? ` ${scan.note}` : ''}`
       : scan.note,
-  };
-}
-
-function summarize(providers: ProviderView[]): DashboardSummary {
-  const withPct = providers.filter((p) => p.fiveHour.usedPercent !== null);
-  const byTokens = [...providers].sort((a, b) => b.tokens7d.total - a.tokens7d.total);
-
-  const mostUsedProvider =
-    withPct.length > 0
-      ? [...withPct].sort((a, b) => (b.fiveHour.usedPercent ?? 0) - (a.fiveHour.usedPercent ?? 0))[0]
-      : byTokens[0] && byTokens[0].tokens7d.total > 0
-        ? byTokens[0]
-        : null;
-
-  const readyProvider =
-    withPct.length > 0
-      ? [...withPct]
-          .filter((p) => !p.credits.usingCredits)
-          .sort((a, b) => (a.fiveHour.usedPercent ?? 100) - (b.fiveHour.usedPercent ?? 100))[0] ??
-        null
-      : null;
-
-  const totalApiValue7dUsd = Number(
-    providers.reduce((sum, p) => sum + p.apiValue7dUsd, 0).toFixed(2),
-  );
-  const totalEstimatedMonthlyApiUsd = Number((totalApiValue7dUsd * 4.28).toFixed(2));
-  const totalMonthlySubUsd = Number(
-    providers.reduce((sum, p) => sum + p.monthlySubUsd, 0).toFixed(2),
-  );
-  const totalNetSavingsMonthlyUsd = Number(
-    Math.max(0, totalEstimatedMonthlyApiUsd - totalMonthlySubUsd).toFixed(2),
-  );
-
-  let activeAlertsCount = 0;
-  let creditsBurningCount = 0;
-  for (const p of providers) {
-    if (p.credits.usingCredits) {
-      creditsBurningCount++;
-      activeAlertsCount++;
-    } else if (p.status === 'warning' || p.status === 'depleted') {
-      activeAlertsCount++;
-    }
-  }
-
-  const topModelProvider = [...providers]
-    .filter((p) => p.topModel)
-    .sort((a, b) => b.tokens7d.total - a.tokens7d.total)[0];
-
-  return {
-    mostUsed: mostUsedProvider
-      ? {
-          providerId: mostUsedProvider.id,
-          name: mostUsedProvider.name,
-          usedPercent: mostUsedProvider.fiveHour.usedPercent,
-          metricLabel: mostUsedProvider.credits.usingCredits
-            ? '100% · Credits'
-            : mostUsedProvider.fiveHour.usedPercent !== null
-              ? `${mostUsedProvider.fiveHour.usedPercent}% used`
-              : `${(mostUsedProvider.tokens7d.total / 1_000_000).toFixed(1)}M tok / 7d`,
-        }
-      : null,
-    readyUnused: readyProvider
-      ? {
-          providerId: readyProvider.id,
-          name: readyProvider.name,
-          remainingPercent:
-            readyProvider.fiveHour.usedPercent === null
-              ? null
-              : Math.max(0, 100 - readyProvider.fiveHour.usedPercent),
-          metricLabel: `${Math.max(0, 100 - (readyProvider.fiveHour.usedPercent ?? 0))}% ready`,
-        }
-      : null,
-    totalApiValue7dUsd,
-    totalEstimatedMonthlyApiUsd,
-    totalMonthlySubUsd,
-    totalNetSavingsMonthlyUsd,
-    activeAlertsCount,
-    creditsBurningCount,
-    topModel: topModelProvider?.topModel ?? null,
   };
 }
 
@@ -438,7 +338,6 @@ export async function scanAllAdapters(force = false): Promise<LocalAdapterScanRe
     PROVIDER_ADAPTERS.map((adapter) =>
       adapter.scan({
         customPath: state.settings.customPaths[adapter.id] ?? null,
-        pricing: state.settings.pricing,
         nowMs,
       }),
     ),
@@ -464,16 +363,12 @@ export async function getDashboard(options: {
 
   const scans = await scanAllAdapters(Boolean(options.forceScan));
   const providers = scans.map((scan) => mergeProvider(scan, state, nowMs));
-  const routing = computeRoutingRecommendations(state.settings.routingRules, providers);
-  const summary = summarize(providers);
 
   return {
     mode: 'live',
     generatedAt: new Date(nowMs).toISOString(),
     refreshing: isAgyRefreshing(),
     providers,
-    routing,
-    summary,
     settings: state.settings,
     dataFilePath: STATE_FILE,
   };
