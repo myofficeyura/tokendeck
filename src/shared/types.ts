@@ -204,7 +204,7 @@ export interface ProviderView {
   poolType: PoolType;
   poolTag: 'Shared Pool' | 'Independent Pool';
   syncMode: SyncMode;
-  syncLabel: 'Auto-Synced' | 'Live' | 'Local + Manual' | 'Manual';
+  syncLabel: 'Auto-Synced' | 'Local + Manual' | 'Manual';
   planLabel: string | null;
   detected: boolean;
   pathsChecked: string[];

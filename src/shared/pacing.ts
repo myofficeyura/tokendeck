@@ -1,0 +1,72 @@
+export type PaceColor = 'healthy' | 'warning' | 'danger' | 'neutral';
+
+export interface BarPacingState {
+  /** 0..100 percent of the rolling window that has already elapsed */
+  elapsedPercent: number | null;
+  /** Semantic color comparing used % against elapsed time % */
+  paceColor: PaceColor;
+  /** True when time is nearly up and current average burn won't finish the quota */
+  underpaceWarning: boolean;
+  /** Projected % used by the time the window resets at current average pace */
+  projectedFinalPercent: number | null;
+}
+
+export function computeBarPacing(opts: {
+  usedPercent: number | null;
+  resetsAt: string | null;
+  windowMinutes: number;
+  usingCredits?: boolean;
+  nowMs?: number;
+}): BarPacingState {
+  const { usedPercent, resetsAt, windowMinutes, usingCredits = false, nowMs = Date.now() } = opts;
+
+  let elapsedPercent: number | null = null;
+  if (resetsAt && windowMinutes > 0) {
+    const resetMs = Date.parse(resetsAt);
+    if (Number.isFinite(resetMs)) {
+      const windowMs = windowMinutes * 60_000;
+      const remainingMs = Math.max(0, resetMs - nowMs);
+      elapsedPercent = Math.min(100, Math.max(0, ((windowMs - remainingMs) / windowMs) * 100));
+    }
+  }
+
+  let paceColor: PaceColor = 'neutral';
+  if (usingCredits || (usedPercent !== null && usedPercent >= 100)) {
+    paceColor = 'danger';
+  } else if (usedPercent === null) {
+    paceColor = 'neutral';
+  } else if (elapsedPercent !== null) {
+    const delta = usedPercent - elapsedPercent;
+    if (delta > 15) {
+      paceColor = 'danger';
+    } else if (delta >= -8) {
+      paceColor = 'warning';
+    } else {
+      paceColor = 'healthy';
+    }
+  } else {
+    paceColor = usedPercent >= 85 ? 'warning' : 'healthy';
+  }
+
+  let underpaceWarning = false;
+  let projectedFinalPercent: number | null = null;
+  if (
+    usedPercent !== null &&
+    elapsedPercent !== null &&
+    elapsedPercent >= 60 &&
+    usedPercent < 92 &&
+    !usingCredits
+  ) {
+    projectedFinalPercent = Math.round((usedPercent / Math.max(1, elapsedPercent)) * 100);
+    if (projectedFinalPercent < 85) {
+      underpaceWarning = true;
+    }
+  }
+
+  return {
+    elapsedPercent,
+    paceColor,
+    underpaceWarning,
+    projectedFinalPercent,
+  };
+}

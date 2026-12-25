@@ -49,7 +49,7 @@ npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open
 
 ## Design & Features
 
-- **Calm Home Screen** — Three clickable cards showing exact **`% left`**, remaining bar, reset timer, weekly `% left`, and lifetime **tokens · sessions** tucked neatly in the bottom-right corner.
+- **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **time-interval pace marker** showing green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.
 - **Phone-Settings Drill-Down** — Tap any agent to slide into **Live Sync & Calibrate**, **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions), and **Plan & Credits** with clean `← Back` navigation.
 - **1:1 Share Card Default** — Exports crisp `1080×1080` square PNG cards (plus `1200×630` landscape) featuring **total lifetime tokens & sessions** across every agent alongside exact `% left`.
 - **Date-Aware 2x Promo Tracking** — Shows Claude's Holiday 2x Promo through Jan 3, 2027 4:00 PM PT and reverts automatically after expiry.

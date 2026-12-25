@@ -12,13 +12,12 @@ import {
 import type { ProviderId, ProviderManualState, ProviderView } from '../../shared/types.js';
 import { parseSmartPaste } from '../../shared/smartPaste.js';
 import {
-  formatCountdown,
-  formatCurrency,
   formatRelativeTime,
   formatShortEndDate,
   formatTokens,
   statusColorClasses,
 } from '../lib/format.js';
+import { QuotaBar } from './QuotaBar.tsx';
 
 export type DetailSection = 'overview' | 'sync' | 'activity' | 'plan';
 type ActivityRange = '7d' | '30d' | 'lifetime' | 'custom';
@@ -115,12 +114,8 @@ export function AgentDetailView({
   }, [filteredHistory]);
 
   const colors = statusColorClasses(provider.status);
-  const left5h =
-    provider.fiveHour.usedPercent === null ? null : Math.max(0, 100 - provider.fiveHour.usedPercent);
-  const leftWk =
-    provider.weekly.usedPercent === null ? null : Math.max(0, 100 - provider.weekly.usedPercent);
   const usageLink = USAGE_URLS[provider.id];
-  const showGreenSync = provider.syncMode === 'auto_synced' || provider.syncLabel === 'Live';
+  const showGreenSync = provider.syncMode === 'auto_synced';
 
   const syncMechanismLabel =
     provider.id === 'anthropic'
@@ -475,74 +470,51 @@ export function AgentDetailView({
 
         {provider.subQuotas ? (
           <div className="mt-5 space-y-5">
-            {provider.subQuotas.map((sub) => {
-              const subColors = statusColorClasses(sub.status);
-              const subLeft = sub.usedPercent === null ? null : Math.max(0, 100 - sub.usedPercent);
-              const subWkLeft =
-                typeof sub.weeklyUsedPercent === 'number'
-                  ? Math.max(0, 100 - sub.weeklyUsedPercent)
-                  : null;
-              return (
-                <div key={sub.id} className="space-y-2">
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-sm font-medium text-zinc-200">{sub.label}</span>
-                    <span
-                      className={`font-mono text-3xl font-semibold tabular-nums ${
-                        sub.status === 'healthy' ? 'text-zinc-50' : subColors.text
-                      }`}
-                    >
-                      {subLeft === null ? '—' : `${subLeft}%`}
-                      {subLeft !== null && (
-                        <span className="ml-1.5 text-xs font-normal text-zinc-500">left</span>
-                      )}
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                    <div
-                      className={`h-full rounded-full transition-all ${subColors.bar}`}
-                      style={{ width: `${subLeft ?? 0}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between font-mono text-xs text-zinc-500 tabular-nums">
-                    <span>{sub.resetsAt ? formatCountdown(sub.resetsAt, nowMs) : 'Full capacity'}</span>
-                    {subWkLeft !== null && <span>Weekly: {subWkLeft}% left</span>}
-                  </div>
-                </div>
-              );
-            })}
+            {provider.subQuotas.map((sub, idx) => (
+              <div
+                key={sub.id}
+                className={`space-y-3 ${idx > 0 ? 'border-t border-white/8 pt-4' : ''}`}
+              >
+                <p className="text-sm font-semibold text-zinc-200">{sub.label}</p>
+                <QuotaBar
+                  label="5-hour"
+                  usedPercent={sub.usedPercent}
+                  resetsAt={sub.resetsAt}
+                  windowMinutes={300}
+                  nowMs={nowMs}
+                  privacyShield={privacyShield}
+                />
+                <QuotaBar
+                  label="Weekly"
+                  usedPercent={typeof sub.weeklyUsedPercent === 'number' ? sub.weeklyUsedPercent : null}
+                  resetsAt={sub.weeklyResetsAt ?? null}
+                  windowMinutes={10080}
+                  nowMs={nowMs}
+                  privacyShield={privacyShield}
+                />
+              </div>
+            ))}
           </div>
         ) : (
-          <div className="mt-5 space-y-3">
-            <div className="flex items-baseline justify-between">
-              <span
-                className={`font-mono text-4xl font-semibold tracking-tight tabular-nums ${
-                  provider.credits.usingCredits
-                    ? 'text-[#F87171]'
-                    : provider.status === 'healthy'
-                      ? 'text-zinc-50'
-                      : colors.text
-                } ${privacyShield && provider.credits.usingCredits ? 'privacy-blur' : 'privacy-clear'}`}
-              >
-                {provider.credits.usingCredits
-                  ? formatCurrency(provider.credits.balanceUsd, privacyShield)
-                  : left5h === null
-                    ? '—'
-                    : `${left5h}%`}
-              </span>
-              <span className="font-mono text-xs text-zinc-500">
-                {provider.credits.usingCredits ? 'credits remaining' : 'remaining (5h)'}
-              </span>
-            </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
-              <div
-                className={`h-full rounded-full transition-all ${colors.bar}`}
-                style={{ width: `${left5h ?? 0}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between font-mono text-xs text-zinc-500 tabular-nums">
-              <span>{provider.fiveHour.resetsAt ? formatCountdown(provider.fiveHour.resetsAt, nowMs) : 'Full capacity'}</span>
-              {leftWk !== null && <span>Weekly: {leftWk}% left</span>}
-            </div>
+          <div className="mt-5 space-y-4">
+            <QuotaBar
+              label="5-hour"
+              usedPercent={provider.fiveHour.usedPercent}
+              resetsAt={provider.fiveHour.resetsAt}
+              windowMinutes={provider.fiveHour.windowMinutes || 300}
+              nowMs={nowMs}
+              usingCredits={provider.credits.usingCredits}
+              creditsBalanceUsd={provider.credits.balanceUsd}
+              privacyShield={privacyShield}
+            />
+            <QuotaBar
+              label="Weekly"
+              usedPercent={provider.weekly.usedPercent}
+              resetsAt={provider.weekly.resetsAt}
+              windowMinutes={provider.weekly.windowMinutes || 10080}
+              nowMs={nowMs}
+              privacyShield={privacyShield}
+            />
           </div>
         )}
 

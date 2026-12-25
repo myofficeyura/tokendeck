@@ -235,12 +235,12 @@ export function mergeProvider(
 
   let syncMode: SyncMode;
   let syncLabel: ProviderView['syncLabel'];
-  if ((hasExactFiveHour || hasExactSubQuotas) && scan.detected) {
+  if ((hasExactFiveHour || hasExactSubQuotas || (scan.providerId === 'anthropic' && hookStatus?.installed)) && scan.detected) {
     syncMode = 'auto_synced';
     syncLabel = 'Auto-Synced';
   } else if (scan.providerId === 'anthropic' && hookStatus?.installed) {
     syncMode = 'auto_synced';
-    syncLabel = 'Live';
+    syncLabel = 'Auto-Synced';
   } else if (scan.detected) {
     syncMode = 'local_manual';
     syncLabel = 'Local + Manual';
