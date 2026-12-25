@@ -2,6 +2,7 @@ import type {
   AppSettings,
   DashboardResponse,
   LocalPathInfo,
+  PhoneBridgeStatus,
   ProviderId,
   ProviderManualState,
 } from '../../shared/types.js';
@@ -80,4 +81,37 @@ export async function installClaudeHookApi(): Promise<{
     method: 'POST',
   });
   return parseJson<{ ok: boolean; message: string; dashboard: DashboardResponse }>(res);
+}
+
+export async function fetchPhoneStatus(): Promise<{ status: PhoneBridgeStatus | null; forbidden: boolean }> {
+  const res = await fetch('/api/phone/status');
+  if (res.status === 403) {
+    return { status: null, forbidden: true };
+  }
+  const status = await parseJson<PhoneBridgeStatus>(res);
+  return { status, forbidden: false };
+}
+
+export async function setLanEnabled(enabled: boolean): Promise<PhoneBridgeStatus> {
+  const res = await fetch('/api/phone/lan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  return parseJson<PhoneBridgeStatus>(res);
+}
+
+export async function connectUsbPhone(opts?: {
+  serial?: string;
+  openOnPhone?: boolean;
+}): Promise<{ ok: boolean; message: string; status: PhoneBridgeStatus }> {
+  const res = await fetch('/api/phone/usb-connect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      serial: opts?.serial,
+      openOnPhone: opts?.openOnPhone ?? true,
+    }),
+  });
+  return parseJson<{ ok: boolean; message: string; status: PhoneBridgeStatus }>(res);
 }

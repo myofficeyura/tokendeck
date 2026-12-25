@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, RefreshCw, Search, Settings, Share2, Sparkles } from 'lucide-react';
+import { Eye, Maximize2, RefreshCw, Search, Settings, Share2, Smartphone, Sparkles } from 'lucide-react';
 import type { ProviderView } from '../../shared/types.js';
 
 interface CommandItem {
@@ -20,6 +20,8 @@ interface CommandPaletteProps {
   onToggleDemo: () => void;
   onTogglePrivacy: () => void;
   onExportCard: () => void;
+  onOpenPhone: () => void;
+  onToggleFullscreen: () => void;
   onOpenSettings: () => void;
   onRescan: () => void;
 }
@@ -34,6 +36,8 @@ export function CommandPalette({
   onToggleDemo,
   onTogglePrivacy,
   onExportCard,
+  onOpenPhone,
+  onToggleFullscreen,
   onOpenSettings,
   onRescan,
 }: CommandPaletteProps) {
@@ -65,6 +69,20 @@ export function CommandPalette({
         action: onTogglePrivacy,
       },
       {
+        id: 'connect-phone',
+        label: 'Connect Second Phone (Wi-Fi / USB)',
+        group: 'Actions',
+        icon: <Smartphone className="h-4 w-4 text-[#34D399]" />,
+        action: onOpenPhone,
+      },
+      {
+        id: 'toggle-fullscreen',
+        label: 'Toggle Fullscreen Desk Mode',
+        group: 'Actions',
+        icon: <Maximize2 className="h-4 w-4 text-zinc-300" />,
+        action: onToggleFullscreen,
+      },
+      {
         id: 'export-card',
         label: 'Share PNG Card',
         group: 'Actions',
@@ -86,7 +104,7 @@ export function CommandPalette({
         action: onOpenSettings,
       },
     ],
-    [providers, mode, privacyShield, onOpenProvider, onToggleDemo, onTogglePrivacy, onExportCard, onRescan, onOpenSettings],
+    [providers, mode, privacyShield, onOpenProvider, onToggleDemo, onTogglePrivacy, onExportCard, onOpenPhone, onToggleFullscreen, onRescan, onOpenSettings],
   );
 
   const filtered = useMemo(() => {

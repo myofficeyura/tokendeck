@@ -303,3 +303,19 @@ export interface PersistedState {
   settings: AppSettings;
   manual: Partial<Record<ProviderId, ProviderManualState>>;
 }
+
+export interface AdbDevice {
+  serial: string;
+  state: string;
+  model: string | null;
+}
+
+export interface PhoneBridgeStatus {
+  port: number;
+  lanEnabled: boolean;
+  lanUrls: string[];
+  adbAvailable: boolean;
+  adbDevices: AdbDevice[];
+  usbReversed: boolean;
+  usbUrl: string;
+}

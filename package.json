@@ -1,6 +1,6 @@
 {
   "name": "tokendeck",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "100% local-first web dashboard for live AI coding quotas across Claude Code, Codex, and Antigravity — zero guesswork, zero cloud telemetry.",
   "type": "module",
   "license": "MIT",
@@ -51,6 +51,7 @@
   "dependencies": {
     "express": "^4.21.2",
     "lucide-react": "^0.469.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -58,6 +59,7 @@
     "@tailwindcss/vite": "^4.0.6",
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.1",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",

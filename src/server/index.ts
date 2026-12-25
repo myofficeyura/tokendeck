@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppSettings, ProviderId, ProviderManualState } from '../shared/types.js';
 import { getClaudeHookStatus, installClaudeHook } from './claudeHook.js';
+import { PhoneBridgeManager } from './phoneBridge.js';
 import {
   getDashboard,
   getLocalPathsInfo,
@@ -17,16 +18,25 @@ import { updateProviderManual, updateSettings } from './store.js';
 
 const VALID_PROVIDERS = new Set<ProviderId>(['anthropic', 'openai', 'antigravity']);
 
+function isLoopbackRequest(req: express.Request): boolean {
+  const addr = req.socket.remoteAddress ?? '';
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 export interface StartServerOptions {
   port?: number;
   demo?: boolean;
   serveClient?: boolean;
+  lan?: boolean;
+  usb?: boolean;
 }
 
 export async function startServer(options: StartServerOptions = {}): Promise<{
   server: http.Server;
   port: number;
   url: string;
+  lanUrls: string[];
+  usbMessage: string | null;
 }> {
   const port = options.port ?? Number(process.env.API_PORT || 3848);
   const defaultDemo = Boolean(options.demo);
@@ -35,6 +45,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '512kb' }));
+
+  const phoneBridge = new PhoneBridgeManager(app, port);
 
   const sseClients = new Set<express.Response>();
   setDashboardChangeListener(() => {
@@ -52,8 +64,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     next();
   });
 
+  const requireHostOnly: express.RequestHandler = (req, res, next) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: 'Available from host machine only.' });
+      return;
+    }
+    next();
+  };
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, localOnly: true, version: '2.4.0', defaultDemo });
+    res.json({ ok: true, localOnly: true, version: '2.5.0', defaultDemo });
   });
 
   app.get('/api/events', (req, res) => {
@@ -97,11 +117,42 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     }
   });
 
+  // Companion Phone Bridge routes (host-only control; companion phones stay read-only)
+  app.get('/api/phone/status', requireHostOnly, async (_req, res) => {
+    try {
+      const status = await phoneBridge.getStatus();
+      res.json(status);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to inspect phone bridge' });
+    }
+  });
+
+  app.post('/api/phone/lan', requireHostOnly, async (req, res) => {
+    try {
+      const enabled = Boolean(req.body?.enabled);
+      const status = enabled ? await phoneBridge.enableLan() : await phoneBridge.disableLan();
+      res.json(status);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to toggle Wi-Fi companion' });
+    }
+  });
+
+  app.post('/api/phone/usb-connect', requireHostOnly, async (req, res) => {
+    try {
+      const serial = typeof req.body?.serial === 'string' ? req.body.serial : undefined;
+      const openOnPhone = req.body?.openOnPhone !== false;
+      const result = await phoneBridge.connectUsb({ serial, openOnPhone });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to connect USB phone' });
+    }
+  });
+
   app.get('/api/claude/hook-status', (_req, res) => {
     res.json(getClaudeHookStatus());
   });
 
-  app.post('/api/claude/install-hook', async (_req, res) => {
+  app.post('/api/claude/install-hook', requireHostOnly, async (_req, res) => {
     try {
       const result = installClaudeHook();
       invalidateScanCache();
@@ -114,7 +165,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     }
   });
 
-  app.put('/api/providers/:id/manual', async (req, res) => {
+  app.put('/api/providers/:id/manual', requireHostOnly, async (req, res) => {
     try {
       const providerId = req.params.id as ProviderId;
       if (!VALID_PROVIDERS.has(providerId)) {
@@ -130,7 +181,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     }
   });
 
-  app.put('/api/settings', async (req, res) => {
+  app.put('/api/settings', requireHostOnly, async (req, res) => {
     try {
       const patch = (req.body?.patch ?? req.body ?? {}) as Partial<AppSettings>;
       const demo = req.body?.demo === true;
@@ -145,7 +196,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     }
   });
 
-  app.get('/api/paths', async (_req, res) => {
+  app.get('/api/paths', requireHostOnly, async (_req, res) => {
     try {
       const paths = await getLocalPathsInfo();
       res.json({ paths });
@@ -163,7 +214,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
           setHeaders: (res, filePath) => {
             if (filePath.includes(`${path.sep}assets${path.sep}`)) {
               res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-            } else if (filePath.endsWith('.html')) {
+            } else if (filePath.endsWith('.html') || filePath.endsWith('manifest.json')) {
               res.setHeader('Cache-Control', 'no-cache');
             }
           },
@@ -181,10 +232,35 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   }
 
   return new Promise((resolve, reject) => {
-    const server = app.listen(port, '127.0.0.1', () => {
+    const server = app.listen(port, '127.0.0.1', async () => {
       const url = `http://localhost:${port}`;
+      server.on('close', () => {
+        void phoneBridge.closeAll();
+      });
       void warmDashboardCache();
-      resolve({ server, port, url });
+
+      let lanUrls: string[] = [];
+      let usbMessage: string | null = null;
+
+      if (options.lan) {
+        try {
+          const st = await phoneBridge.enableLan();
+          lanUrls = st.lanUrls;
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      if (options.usb) {
+        try {
+          const res = await phoneBridge.connectUsb({ openOnPhone: true });
+          usbMessage = res.message;
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      resolve({ server, port, url, lanUrls, usbMessage });
     });
     server.on('error', reject);
   });

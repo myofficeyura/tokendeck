@@ -19,6 +19,7 @@ import { AgentDetailView, type DetailSection } from './components/AgentDetailVie
 import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ExportCardModal } from './components/ExportCardModal.tsx';
+import { PhoneConnectModal } from './components/PhoneConnectModal.tsx';
 
 const LIVE_CACHE_KEY = 'tokendeck_live_cache_v24';
 
@@ -55,11 +56,17 @@ export default function App() {
   const params =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const initialDemo = params?.get('demo') === 'true';
+  const isDeskParam = params?.get('desk') === '1';
   const rawAgent = params?.get('agent');
   const initialAgent: ProviderId | null =
     rawAgent === 'anthropic' || rawAgent === 'openai' || rawAgent === 'antigravity'
       ? rawAgent
       : null;
+
+  const isStandalonePwa =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  const isDeskMode = isDeskParam || Boolean(isStandalonePwa);
 
   const [demoMode, setDemoMode] = useState(initialDemo);
   const [selectedAgentId, setSelectedAgentId] = useState<ProviderId | null>(initialAgent);
@@ -71,11 +78,13 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [installingHook, setInstallingHook] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const prevStatusRef = useRef<Record<string, HealthStatus>>({});
@@ -156,19 +165,99 @@ export default function App() {
     };
   }, [demoMode, load]);
 
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        pushToast('Tip', 'Use Add to Home Screen for fullscreen on this browser.', 'info');
+      }
+    } catch {
+      pushToast('Tip', 'Use Add to Home Screen for fullscreen on this browser.', 'info');
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Screen Wake Lock keeps phone / secondary monitor awake during fullscreen or desk mode
+  useEffect(() => {
+    if (!isFullscreen && !isDeskMode) return;
+    let sentinel: WakeLockSentinel | null = null;
+    let cancelled = false;
+
+    const requestLock = async () => {
+      try {
+        if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+          sentinel = await navigator.wakeLock.request('screen');
+        }
+      } catch {
+        // Unsupported or blocked by power-saver mode
+      }
+    };
+
+    void requestLock();
+    const onVis = () => {
+      if (!cancelled && document.visibilityState === 'visible') {
+        void requestLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      void sentinel?.release().catch(() => {});
+    };
+  }, [isFullscreen, isDeskMode]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
-      } else if (e.key === 'Escape' && selectedAgentId && !settingsOpen && !paletteOpen && !shareOpen) {
+      } else if (
+        !isTyping &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'f' &&
+        !settingsOpen &&
+        !paletteOpen &&
+        !shareOpen &&
+        !phoneOpen
+      ) {
+        e.preventDefault();
+        void toggleFullscreen();
+      } else if (
+        e.key === 'Escape' &&
+        selectedAgentId &&
+        !settingsOpen &&
+        !paletteOpen &&
+        !shareOpen &&
+        !phoneOpen
+      ) {
         if (detailSection !== 'overview') setDetailSection('overview');
         else setSelectedAgentId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedAgentId, detailSection, settingsOpen, paletteOpen, shareOpen]);
+  }, [selectedAgentId, detailSection, settingsOpen, paletteOpen, shareOpen, phoneOpen, toggleFullscreen]);
 
   useEffect(() => {
     if (!data || !data.settings.alertsEnabled) return;
@@ -347,10 +436,13 @@ export default function App() {
       <Header
         mode={data.mode}
         isRefreshing={isScanning || Boolean(data.refreshing)}
+        isFullscreen={isFullscreen}
         backLabel={backLabel}
         title={headerTitle}
         onBack={handleBack}
         onRescan={handleRescan}
+        onOpenPhone={() => setPhoneOpen(true)}
+        onToggleFullscreen={toggleFullscreen}
         onOpenShare={() => setShareOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -387,11 +479,13 @@ export default function App() {
             ))}
           </div>
 
-          <p className="mt-3 text-center font-mono text-[10.5px] text-zinc-600">
-            {data.mode === 'demo'
-              ? 'Demo data · click any agent to inspect'
-              : '100% local · click any agent for sync & activity'}
-          </p>
+          {!isFullscreen && !isDeskMode && (
+            <p className="mt-3 text-center font-mono text-[10.5px] text-zinc-600">
+              {data.mode === 'demo'
+                ? 'Demo data · click any agent to inspect'
+                : '100% local · click any agent for sync & activity'}
+            </p>
+          )}
         </main>
       )}
 
@@ -419,6 +513,8 @@ export default function App() {
         onToggleDemo={toggleDemo}
         onTogglePrivacy={handleTogglePrivacy}
         onExportCard={() => setShareOpen(true)}
+        onOpenPhone={() => setPhoneOpen(true)}
+        onToggleFullscreen={toggleFullscreen}
         onOpenSettings={() => setSettingsOpen(true)}
         onRescan={handleRescan}
       />
@@ -428,6 +524,12 @@ export default function App() {
         data={data}
         defaultPrivacyShield={data.settings.privacyShield}
         onClose={() => setShareOpen(false)}
+      />
+
+      <PhoneConnectModal
+        open={phoneOpen}
+        onClose={() => setPhoneOpen(false)}
+        onEnterFullscreen={toggleFullscreen}
       />
 
       {toasts.length > 0 && (

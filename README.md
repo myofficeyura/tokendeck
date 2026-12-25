@@ -30,6 +30,8 @@ Optional flags:
 
 ```bash
 npx --yes github:myofficeyura/tokendeck --demo                 # Preview showcase data
+npx --yes github:myofficeyura/tokendeck --lan                  # Enable read-only Wi-Fi QR access for a second phone
+npx --yes github:myofficeyura/tokendeck --usb                  # Connect plugged-in Android phone over USB (adb reverse)
 npx --yes github:myofficeyura/tokendeck --install-claude-hook  # Link official Claude Code hook
 npx --yes github:myofficeyura/tokendeck --port 4000            # Custom local port
 npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open browser
@@ -49,6 +51,11 @@ npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open
 
 ## Design & Features
 
+- **Fullscreen Desk Mode & Wake Lock** — Click the Fullscreen icon (or press `F`) for a distraction-free display that keeps your monitor or phone awake automatically.
+- **Second Phone Companion (Wi-Fi QR & USB Cable)** — Click the Phone icon in the header to turn any spare phone into a live read-only desk panel:
+  - **Wi-Fi / QR:** Toggles a read-only LAN listener (settings & hooks stay locked to your PC) and generates a local scannable QR code.
+  - **USB Cable (ADB):** Detects plugged-in Android phones, sets up `adb reverse tcp:3847 tcp:3847`, and opens `tokendeck` right on your phone.
+  - **Fullscreen PWA:** Install via **Add to Home Screen** on Android or iOS for a dedicated always-on display.
 - **1-Screen 3-Column Layout** — **Claude Code** (left), **Antigravity** (center, 4 bars), and **Codex** (right) fit side-by-side in a single viewport at 100% zoom with zero scrolling, adapting cleanly to desktop, tablet, mobile portrait, and mobile landscape.
 - **Instant Local Response** — Persistent file-index caching (`~/.tokendeck/file_index.json`), non-blocking Stale-While-Revalidate updates for `agy usage --json`, `localStorage` instant paint, and live SSE push (`/api/events`) keep dashboard loads instant.
 - **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **time-interval pace marker** showing green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.

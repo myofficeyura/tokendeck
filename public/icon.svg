@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="tokendeck">
+  <rect width="512" height="512" rx="112" fill="#09090B" />
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="#111114" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="4" />
+  <rect x="96" y="136" width="320" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.08" />
+  <rect x="96" y="136" width="236" height="44" rx="22" fill="#34D399" />
+  <rect x="96" y="234" width="320" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.08" />
+  <rect x="96" y="234" width="168" height="44" rx="22" fill="#34D399" fill-opacity="0.82" />
+  <rect x="96" y="332" width="320" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.08" />
+  <rect x="96" y="332" width="280" height="44" rx="22" fill="#FBBF24" />
+</svg>
