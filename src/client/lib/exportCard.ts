@@ -1,5 +1,5 @@
 import type { DashboardResponse } from '../../shared/types.js';
-import { formatCurrency, formatTokens } from './format.js';
+import { formatCurrency } from './format.js';
 
 export type CardFormat = 'landscape' | 'square';
 
@@ -37,11 +37,9 @@ export function renderUsageCardToCanvas(
   if (!ctx) return;
   ctx.scale(dpr, dpr);
 
-  // Obsidian background
   ctx.fillStyle = '#09090B';
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle architectural grid dots
   ctx.fillStyle = 'rgba(255,255,255,0.03)';
   for (let gx = 48; gx < W; gx += 36) {
     for (let gy = 48; gy < H; gy += 36) {
@@ -49,7 +47,6 @@ export function renderUsageCardToCanvas(
     }
   }
 
-  // Outer card frame
   const pad = isSquare ? 56 : 48;
   roundRect(ctx, pad, pad, W - pad * 2, H - pad * 2, 24);
   ctx.fillStyle = '#111114';
@@ -58,160 +55,78 @@ export function renderUsageCardToCanvas(
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  const innerX = pad + 44;
-  const innerW = W - (pad + 44) * 2;
-  let y = pad + 54;
+  const innerX = pad + 52;
+  const innerW = W - (pad + 52) * 2;
+  let y = pad + 62;
 
-  // Header row
   ctx.fillStyle = '#34D399';
-  roundRect(ctx, innerX, y - 16, 12, 12, 3);
+  roundRect(ctx, innerX, y - 17, 14, 14, 4);
   ctx.fill();
 
   ctx.fillStyle = '#FAFAFA';
-  ctx.font = '600 26px Inter, system-ui, sans-serif';
-  ctx.fillText('tokendeck', innerX + 22, y);
+  ctx.font = '600 30px Inter, system-ui, sans-serif';
+  ctx.fillText('tokendeck', innerX + 26, y);
 
   ctx.fillStyle = '#71717A';
-  ctx.font = '500 15px "JetBrains Mono", monospace';
-  const badgeText = data.mode === 'demo' ? 'DEMO SNAPSHOT · 7D SUMMARY' : 'LOCAL-FIRST · 7D SUMMARY';
+  ctx.font = '500 14px "JetBrains Mono", monospace';
+  const badgeText = data.mode === 'demo' ? 'DEMO SNAPSHOT' : 'LIVE LOCAL QUOTAS';
   const bw = ctx.measureText(badgeText).width;
   ctx.fillText(badgeText, innerX + innerW - bw, y - 2);
 
-  y += isSquare ? 68 : 48;
+  y += isSquare ? 90 : 66;
 
-  // Hero stat: API-equivalent value
-  ctx.fillStyle = '#A1A1AA';
-  ctx.font = '500 16px Inter, system-ui, sans-serif';
-  ctx.fillText('WEEKLY API-EQUIVALENT VALUE SAVED', innerX, y);
-  y += isSquare ? 72 : 62;
-
-  ctx.fillStyle = '#FAFAFA';
-  ctx.font = `600 ${isSquare ? 72 : 62}px "JetBrains Mono", monospace`;
-  const heroVal = formatCurrency(data.summary.totalApiValue7dUsd, privacyShield);
-  ctx.fillText(heroVal, innerX, y);
-
-  // Secondary savings pill
-  const monthlyVal = formatCurrency(data.summary.totalNetSavingsMonthlyUsd, privacyShield);
-  ctx.fillStyle = '#34D399';
-  ctx.font = '500 19px "JetBrains Mono", monospace';
-  const heroWidth = ctx.measureText(heroVal).width;
-  ctx.fillText(`~${monthlyVal}/mo est. saved`, innerX + heroWidth + 24, y - 8);
-
-  y += isSquare ? 54 : 38;
-
-  // Divider
-  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(innerX, y);
-  ctx.lineTo(innerX + innerW, y);
-  ctx.stroke();
-
-  y += isSquare ? 44 : 32;
-
-  // Provider weekly split
-  const providers = data.providers;
-  const maxApi = Math.max(1, ...providers.map((p) => p.apiValue7dUsd));
-  const rowGap = isSquare ? 78 : 54;
-
-  const leftColW = isSquare ? innerW : innerW * 0.56;
-
-  ctx.fillStyle = '#71717A';
-  ctx.font = '500 13px "JetBrains Mono", monospace';
-  ctx.fillText('POOL BREAKDOWN', innerX, y);
-  y += isSquare ? 36 : 26;
-
-  const listStartY = y;
-  providers.forEach((p, i) => {
-    const ry = listStartY + i * rowGap;
-    ctx.fillStyle = '#FAFAFA';
-    ctx.font = `600 ${isSquare ? 22 : 18}px Inter, system-ui, sans-serif`;
-    ctx.fillText(p.name, innerX, ry);
-
-    const poolTag = p.poolType === 'shared' ? 'Shared' : 'Independent';
-    ctx.fillStyle = '#71717A';
-    ctx.font = `500 ${isSquare ? 14 : 12}px "JetBrains Mono", monospace`;
-    ctx.fillText(poolTag, innerX + ctx.measureText(p.name).width + (isSquare ? 36 : 16), ry - 2);
-
-    const rightLabel = privacyShield
-      ? `${p.fiveHour.usedPercent ?? 0}% used`
-      : `${formatCurrency(p.apiValue7dUsd, false)} · ${p.tokens7d.total > 0 ? formatTokens(p.tokens7d.total) : `${p.sessionCount7d} sess`}`;
-    ctx.fillStyle = '#D4D4D8';
-    ctx.font = `500 ${isSquare ? 17 : 14}px "JetBrains Mono", monospace`;
-    const rlw = ctx.measureText(rightLabel).width;
-    ctx.fillText(rightLabel, innerX + leftColW - rlw, ry);
-
-    const barY = ry + (isSquare ? 16 : 11);
-    const barH = isSquare ? 12 : 9;
-    roundRect(ctx, innerX, barY, leftColW, barH, barH / 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.07)';
-    ctx.fill();
-
-    const ratio = p.apiValue7dUsd > 0 ? Math.max(0.06, p.apiValue7dUsd / maxApi) : 0.04;
-    const fillColor =
+  const rowGap = isSquare ? 190 : 122;
+  data.providers.forEach((p, idx) => {
+    const ry = y + idx * rowGap;
+    const leftPct = p.fiveHour.usedPercent === null ? null : Math.max(0, 100 - p.fiveHour.usedPercent);
+    const barColor =
       p.status === 'credits' || p.status === 'depleted'
         ? '#F87171'
         : p.status === 'warning'
           ? '#FBBF24'
           : '#34D399';
-    roundRect(ctx, innerX, barY, leftColW * ratio, barH, barH / 2);
-    ctx.fillStyle = fillColor;
-    ctx.fill();
-  });
 
-  // Right column (landscape) or lower section (square): 7-day bars + top model
-  const chartX = isSquare ? innerX : innerX + leftColW + 44;
-  const chartW = isSquare ? innerW : innerW - leftColW - 44;
-  const chartTopY = isSquare ? listStartY + providers.length * rowGap + 24 : listStartY - 26;
-  const chartH = isSquare ? 190 : 185;
+    ctx.fillStyle = '#FAFAFA';
+    ctx.font = `600 ${isSquare ? 32 : 26}px Inter, system-ui, sans-serif`;
+    ctx.fillText(p.name, innerX, ry);
 
-  ctx.fillStyle = '#71717A';
-  ctx.font = '500 13px "JetBrains Mono", monospace';
-  ctx.fillText('7-DAY INTENSITY', chartX, chartTopY);
-
-  // Aggregate 7 daily totals
-  const dailyTotals = [0, 1, 2, 3, 4, 5, 6].map((idx) =>
-    providers.reduce((sum, p) => sum + (p.daily7d[idx]?.apiValueUsd || p.daily7d[idx]?.sessions || 0), 0),
-  );
-  const maxDay = Math.max(1, ...dailyTotals);
-  const barGap = 14;
-  const singleW = (chartW - barGap * 6) / 7;
-  const baseLineY = chartTopY + chartH;
-
-  dailyTotals.forEach((val, idx) => {
-    const bx = chartX + idx * (singleW + barGap);
-    const bh = Math.max(8, (val / maxDay) * (chartH - 34));
-    roundRect(ctx, bx, baseLineY - bh, singleW, bh, 6);
-    ctx.fillStyle = val / maxDay > 0.7 ? '#34D399' : val > 0 ? 'rgba(52,211,153,0.45)' : 'rgba(255,255,255,0.08)';
-    ctx.fill();
-
-    const dateStr = providers[0]?.daily7d[idx]?.date ?? '';
-    const dayLabel = dateStr ? dateStr.slice(5) : `D${idx + 1}`;
     ctx.fillStyle = '#71717A';
-    ctx.font = '500 12px "JetBrains Mono", monospace';
-    const dw = ctx.measureText(dayLabel).width;
-    ctx.fillText(dayLabel, bx + (singleW - dw) / 2, baseLineY + 22);
+    ctx.font = `500 ${isSquare ? 16 : 14}px "JetBrains Mono", monospace`;
+    ctx.fillText(p.syncLabel, innerX, ry + (isSquare ? 30 : 24));
+
+    const metric = p.credits.usingCredits
+      ? `${formatCurrency(p.credits.balanceUsd, privacyShield)} credits`
+      : leftPct === null
+        ? 'Not synced'
+        : `${leftPct}% left`;
+    ctx.fillStyle = barColor;
+    ctx.font = `600 ${isSquare ? 42 : 34}px "JetBrains Mono", monospace`;
+    const mw = ctx.measureText(metric).width;
+    ctx.fillText(metric, innerX + innerW - mw, ry + 6);
+
+    const barY = ry + (isSquare ? 54 : 44);
+    const barH = isSquare ? 18 : 14;
+    roundRect(ctx, innerX, barY, innerW, barH, barH / 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.fill();
+
+    if (leftPct !== null && leftPct > 0) {
+      roundRect(ctx, innerX, barY, (innerW * leftPct) / 100, barH, barH / 2);
+      ctx.fillStyle = barColor;
+      ctx.fill();
+    }
   });
 
-  // Top model chip
-  const chipY = baseLineY + (isSquare ? 64 : 52);
-  const totalTokens = providers.reduce((s, p) => s + p.tokens7d.total, 0);
-  ctx.fillStyle = '#A1A1AA';
-  ctx.font = '500 14px "JetBrains Mono", monospace';
-  const metaLine = `TOP MODEL  ${data.summary.topModel ?? 'multi-model'}   ·   7D TOKENS  ${formatTokens(totalTokens)}`;
-  ctx.fillText(metaLine, isSquare ? innerX : chartX, chipY);
-
-  // Footer watermark
-  const footerY = H - pad - 30;
+  const footerY = H - pad - 34;
   ctx.strokeStyle = 'rgba(255,255,255,0.07)';
   ctx.beginPath();
-  ctx.moveTo(innerX, footerY - 26);
-  ctx.lineTo(innerX + innerW, footerY - 26);
+  ctx.moveTo(innerX, footerY - 28);
+  ctx.lineTo(innerX + innerW, footerY - 28);
   ctx.stroke();
 
   ctx.fillStyle = '#71717A';
   ctx.font = '500 14px "JetBrains Mono", monospace';
-  ctx.fillText('100% local · zero cloud telemetry', innerX, footerY);
+  ctx.fillText('100% local · zero logins · zero cloud', innerX, footerY);
 
   const handle = data.settings.githubHandle || 'myofficeyura';
   const watermark = `github.com/${handle}/tokendeck`;

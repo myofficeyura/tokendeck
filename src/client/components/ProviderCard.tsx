@@ -1,332 +1,204 @@
-import { AlertTriangle, CheckCircle2, FolderOpen, Plug, Sliders } from 'lucide-react';
-import type { DisplayMode, ProviderView } from '../../shared/types.js';
+import { ChevronRight, Plug } from 'lucide-react';
+import type { ProviderView } from '../../shared/types.js';
 import {
   formatCountdown,
   formatCurrency,
-  formatPromoEndsIn,
-  formatQuotaMetric,
   formatShortEndDate,
-  formatTokens,
   statusColorClasses,
 } from '../lib/format.js';
-import { Sparkline } from './Sparkline.js';
 
 interface ProviderCardProps {
   provider: ProviderView;
-  globalDisplayMode: DisplayMode;
   privacyShield: boolean;
   isDemo: boolean;
   nowMs: number;
   installingHook?: boolean;
-  onSync: (provider: ProviderView) => void;
+  onOpen: (provider: ProviderView) => void;
   onInstallClaudeHook?: () => void;
 }
 
 export function ProviderCard({
   provider,
-  globalDisplayMode,
   privacyShield,
   isDemo,
   nowMs,
   installingHook,
-  onSync,
+  onOpen,
   onInstallClaudeHook,
 }: ProviderCardProps) {
-  const mode = provider.displayModeOverride ?? globalDisplayMode;
-  const isCompact = mode === 'compact';
   const colors = statusColorClasses(provider.status);
-  const sparkColor =
-    provider.status === 'credits' || provider.status === 'depleted'
-      ? '#F87171'
-      : provider.status === 'warning'
-        ? '#FBBF24'
-        : '#34D399';
-
   const hasSubQuotas = Array.isArray(provider.subQuotas) && provider.subQuotas.length > 0;
-  const fiveHourPct = provider.fiveHour.usedPercent;
-  const weeklyPct = provider.weekly.usedPercent;
+  const used5h = provider.fiveHour.usedPercent;
+  const left5h = used5h === null ? null : Math.max(0, 100 - used5h);
+  const leftWk =
+    provider.weekly.usedPercent === null ? null : Math.max(0, 100 - provider.weekly.usedPercent);
 
-  const isClaudeAwaitingHook =
-    !isDemo && provider.id === 'anthropic' && fiveHourPct === null;
-  const needsSetupPrompt =
-    !isDemo && !isClaudeAwaitingHook && !provider.detected && fiveHourPct === null;
+  const isClaudeAwaitingHook = !isDemo && provider.id === 'anthropic' && used5h === null;
 
   return (
-    <article
-      className={`flex flex-col rounded-xl border bg-[#111114] p-5 transition-colors ${colors.border}`}
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(provider)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen(provider);
+        }
+      }}
+      className={`group cursor-pointer rounded-2xl border bg-[#111114] p-5 transition-all hover:bg-[#15151A] focus:outline-none focus:ring-1 focus:ring-zinc-600 ${colors.border}`}
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="text-[16px] font-semibold tracking-tight text-zinc-50">
-              {provider.name}
-            </h3>
-            {provider.planLabel && (
-              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300">
-                {provider.planLabel}
-              </span>
-            )}
-            {provider.activePromo && (
-              <span
-                title={`${provider.activePromo.label}: usage counts as 1/${provider.activePromo.multiplier}x toward limits (${formatPromoEndsIn(provider.activePromo.endsAt, nowMs)}). Reverts to 1x automatically.`}
-                className="rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#6EE7B7]"
-              >
-                {provider.activePromo.multiplier}x · {formatShortEndDate(provider.activePromo.endsAt)}
-              </span>
-            )}
-          </div>
-          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-zinc-500">
-            <span className="whitespace-nowrap">{provider.subtitle}</span>
-            <span className="text-zinc-700">·</span>
-            <span className="whitespace-nowrap font-mono text-[10px] text-zinc-400">{provider.poolTag}</span>
-          </p>
+      {/* Top Row */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${colors.dot}`} aria-hidden="true" />
+          <h2 className="text-[16px] font-semibold tracking-tight text-zinc-50">
+            {provider.name}
+          </h2>
+          {provider.activePromo && (
+            <span
+              title={`${provider.activePromo.label} — reverts to 1x after ${formatShortEndDate(provider.activePromo.endsAt)}`}
+              className="rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#6EE7B7]"
+            >
+              {provider.activePromo.multiplier}x · {formatShortEndDate(provider.activePromo.endsAt)}
+            </span>
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+            className={`font-mono text-[10.5px] ${
               provider.syncMode === 'auto_synced'
-                ? 'border-[#34D399]/25 bg-[#34D399]/10 text-[#6EE7B7]'
+                ? 'text-[#6EE7B7]'
                 : provider.syncLabel === 'Hook Ready'
-                  ? 'border-[#FBBF24]/25 bg-[#FBBF24]/10 text-[#FDE68A]'
-                  : 'border-white/10 bg-white/[0.04] text-zinc-300'
+                  ? 'text-[#FDE68A]'
+                  : 'text-zinc-500'
             }`}
           >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                provider.syncMode === 'auto_synced'
-                  ? 'bg-[#34D399]'
-                  : provider.syncLabel === 'Hook Ready'
-                    ? 'bg-[#FBBF24]'
-                    : 'bg-zinc-400'
-              }`}
-            />
             {provider.syncLabel}
           </span>
-          <button
-            type="button"
-            onClick={() => onSync(provider)}
-            title={`Calibrate or override ${provider.name}`}
-            aria-label={`Sync ${provider.name}`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#18181B] text-zinc-400 transition-colors hover:text-zinc-100"
-          >
-            <Sliders className="h-3.5 w-3.5" />
-          </button>
+          <ChevronRight className="h-4 w-4 text-zinc-600 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-300" />
         </div>
       </div>
 
-      {/* Extra Credits Active Alert Banner */}
-      {provider.credits.usingCredits && (
-        <div className="mt-3.5 flex items-center justify-between gap-2 rounded-lg border border-[#F87171]/30 bg-[#F87171]/10 px-3 py-2">
-          <div className="flex items-center gap-2 text-xs font-medium text-[#FCA5A5]">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
-            <span>Using Credits</span>
-          </div>
-          <span
-            className={`font-mono text-xs font-medium text-[#FCA5A5] tabular-nums ${
-              privacyShield ? 'privacy-blur' : 'privacy-clear'
-            }`}
-          >
-            {provider.credits.balanceUsd !== null
-              ? `${formatCurrency(provider.credits.balanceUsd, privacyShield)} left`
-              : 'Paid overflow active'}
-          </span>
-        </div>
-      )}
-
-      {/* Main Quota Bars */}
-      <div className="mt-4 space-y-3.5">
-        {hasSubQuotas ? (
-          provider.subQuotas!.map((sub) => {
+      {/* Main Content: ONLY Exact Remaining % & Clean Remaining Bar */}
+      {hasSubQuotas ? (
+        <div className="mt-4 space-y-4">
+          {provider.subQuotas!.map((sub) => {
             const subColors = statusColorClasses(sub.status);
-            const pct = sub.usedPercent ?? 0;
+            const subLeft = sub.usedPercent === null ? null : Math.max(0, 100 - sub.usedPercent);
+            const subWkLeft =
+              typeof sub.weeklyUsedPercent === 'number'
+                ? Math.max(0, 100 - sub.weeklyUsedPercent)
+                : null;
             return (
               <div key={sub.id} className="space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs font-medium text-zinc-200">{sub.label}</span>
-                  <span
-                    className={`font-mono text-xs font-medium tabular-nums ${
-                      sub.status === 'healthy' ? 'text-zinc-200' : subColors.text
-                    } ${privacyShield && mode === 'dollars' ? 'privacy-blur' : 'privacy-clear'}`}
-                  >
-                    {formatQuotaMetric({
-                      usedPercent: sub.usedPercent,
-                      estimatedQuotaUsd: sub.estimatedQuotaUsd,
-                      displayMode: mode,
-                      privacyShield,
-                    })}
-                  </span>
+                  <span className="text-xs font-medium text-zinc-400">{sub.label}</span>
+                  <div className="flex items-baseline gap-1">
+                    <span
+                      className={`font-mono text-2xl font-semibold tracking-tight tabular-nums ${
+                        sub.status === 'healthy' ? 'text-zinc-50' : subColors.text
+                      }`}
+                    >
+                      {subLeft === null ? '—' : `${subLeft}%`}
+                    </span>
+                    {subLeft !== null && <span className="font-mono text-[11px] text-zinc-500">left</span>}
+                  </div>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${
-                      sub.usedPercent === null ? 'bg-zinc-700' : subColors.bar
+                      subLeft === null ? 'bg-zinc-800' : subColors.bar
                     }`}
-                    style={{
-                      width: `${sub.usedPercent === null ? 0 : Math.min(100, Math.max(pct > 0 ? 2 : 0, pct))}%`,
-                    }}
+                    style={{ width: `${subLeft ?? 0}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-zinc-500 tabular-nums">
-                  <span>{formatCountdown(sub.resetsAt, nowMs)}</span>
-                  {!isCompact && typeof sub.weeklyUsedPercent === 'number' && (
-                    <span className="text-zinc-400">Wk: {sub.weeklyUsedPercent}% used</span>
-                  )}
+                <div className="flex items-center justify-between font-mono text-[11px] text-zinc-500 tabular-nums">
+                  <span>{sub.resetsAt ? formatCountdown(sub.resetsAt, nowMs) : 'Full'}</span>
+                  {subWkLeft !== null && <span>Weekly: {subWkLeft}% left</span>}
                 </div>
               </div>
             );
-          })
-        ) : (
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-300">5-hour rolling window</span>
-              <span
-                className={`font-mono text-xs font-medium tabular-nums ${
-                  provider.status === 'healthy' ? 'text-zinc-100' : colors.text
-                } ${privacyShield && mode === 'dollars' ? 'privacy-blur' : 'privacy-clear'}`}
-              >
-                {formatQuotaMetric({
-                  usedPercent: fiveHourPct,
-                  estimatedQuotaUsd: provider.fiveHour.estimatedQuotaUsd,
-                  creditsBalanceUsd: provider.credits.balanceUsd,
-                  usingCredits: provider.credits.usingCredits,
-                  displayMode: mode,
-                  privacyShield,
-                })}
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  fiveHourPct === null ? 'bg-zinc-700' : colors.bar
-                }`}
-                style={{
-                  width: `${fiveHourPct === null ? 0 : Math.min(100, Math.max(fiveHourPct > 0 ? 2 : 0, fiveHourPct))}%`,
-                }}
-              />
-            </div>
-            <div className="flex items-center justify-between font-mono text-[10.5px] text-zinc-500 tabular-nums">
-              <span>{formatCountdown(provider.fiveHour.resetsAt, nowMs)}</span>
-              {!isCompact && fiveHourPct !== null && <span>{fiveHourPct}% used</span>}
-            </div>
+          })}
+        </div>
+      ) : isClaudeAwaitingHook ? (
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="font-mono text-lg font-semibold text-zinc-200">
+              {provider.hookStatus?.installed ? 'Waiting for next prompt' : 'Live sync not connected'}
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              {provider.hookStatus?.installed
+                ? 'Send any prompt in Claude Code to update automatically.'
+                : 'Uses Claude Code’s official statusLine hook — zero cookies.'}
+            </p>
           </div>
-        )}
-
-        {/* Secondary Weekly Cap (single-pool cards) */}
-        {!isCompact && !hasSubQuotas && (
-          <div className="space-y-1 pt-0.5">
-            <div className="flex items-baseline justify-between gap-2 text-[11px]">
-              <span className="text-zinc-500">Weekly cap</span>
-              <span className="font-mono text-zinc-400 tabular-nums">
-                {weeklyPct === null ? 'Waiting for sync' : `${weeklyPct}% used`}
-              </span>
-            </div>
-            <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  weeklyPct === null
-                    ? 'bg-zinc-700'
-                    : weeklyPct >= 100
-                      ? 'bg-[#F87171]'
-                      : weeklyPct >= 85
-                        ? 'bg-[#FBBF24]'
-                        : 'bg-zinc-400'
-                }`}
-                style={{
-                  width: `${weeklyPct === null ? 0 : Math.min(100, Math.max(weeklyPct > 0 ? 2 : 0, weeklyPct))}%`,
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Official Claude Code Hook Setup / Waiting State */}
-      {isClaudeAwaitingHook && (
-        <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
-          {provider.hookStatus?.installed ? (
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#34D399]" />
-              <div className="min-w-0 text-[11px] leading-snug text-zinc-300">
-                <p className="font-medium text-zinc-100">Official hook installed</p>
-                <p className="mt-0.5 text-zinc-500">
-                  Run your next Claude Code prompt — exact 5h &amp; weekly % sync automatically.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <p className="text-[11px] text-zinc-400">
-                Connect Claude Code&apos;s official <code className="font-mono">statusLine</code> hook for exact auto-sync:
-              </p>
-              <button
-                type="button"
-                disabled={installingHook}
-                onClick={onInstallClaudeHook}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-60"
-              >
-                <Plug className="h-3.5 w-3.5" />
-                <span>{installingHook ? 'Connecting…' : 'Enable Official Claude Live Sync'}</span>
-              </button>
-            </div>
+          {!provider.hookStatus?.installed && (
+            <button
+              type="button"
+              disabled={installingHook}
+              onClick={(e) => {
+                e.stopPropagation();
+                onInstallClaudeHook?.();
+              }}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-60"
+            >
+              <Plug className="h-3.5 w-3.5" />
+              <span>{installingHook ? 'Connecting…' : 'Enable Live Sync'}</span>
+            </button>
           )}
         </div>
-      )}
-
-      {/* Generic missing path CTA */}
-      {needsSetupPrompt && (
-        <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.02] px-3 py-2">
-          <span className="text-[11px] text-zinc-400">No local logs found</span>
-          <button
-            type="button"
-            onClick={() => onSync(provider)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.14]"
-          >
-            <FolderOpen className="h-3 w-3" />
-            <span>Set Path / Sync</span>
-          </button>
-        </div>
-      )}
-
-      {/* Footer: Sparkline, pace, API value & credits */}
-      {!isCompact && (
-        <div className="mt-auto pt-4">
-          <div className="flex items-center justify-between gap-3 border-t border-white/8 pt-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                {provider.apiValue7dUsd > 0 && (
-                  <span
-                    className={`inline-flex items-center rounded-md border border-[#34D399]/20 bg-[#34D399]/[0.07] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#6EE7B7] tabular-nums ${
-                      privacyShield ? 'privacy-blur' : 'privacy-clear'
-                    }`}
-                  >
-                    {formatCurrency(provider.apiValue7dUsd, privacyShield)} API val / 7d
-                  </span>
-                )}
-                {!provider.credits.usingCredits &&
-                  provider.credits.balanceUsd !== null &&
-                  provider.credits.balanceUsd > 0 && (
-                    <span
-                      className={`font-mono text-[10.5px] text-zinc-400 tabular-nums ${
-                        privacyShield ? 'privacy-blur' : 'privacy-clear'
-                      }`}
-                    >
-                      {formatCurrency(provider.credits.balanceUsd, privacyShield)} credits
-                    </span>
-                  )}
+      ) : (
+        <div className="mt-4 space-y-2">
+          <div className="flex items-baseline justify-between gap-2">
+            {provider.credits.usingCredits ? (
+              <div className="flex items-baseline gap-2">
+                <span
+                  className={`font-mono text-3xl font-semibold tracking-tight text-[#F87171] tabular-nums ${
+                    privacyShield ? 'privacy-blur' : 'privacy-clear'
+                  }`}
+                >
+                  {provider.credits.balanceUsd !== null
+                    ? formatCurrency(provider.credits.balanceUsd, privacyShield)
+                    : '0%'}
+                </span>
+                <span className="font-mono text-xs font-medium text-[#FCA5A5]">using credits</span>
               </div>
-              <p className="mt-1.5 truncate font-mono text-[10.5px] text-zinc-500">
-                {provider.paceLabel ??
-                  (provider.tokens7d.total > 0
-                    ? `${formatTokens(provider.tokens7d.total)} tok · ${provider.sessionCount7d} sessions (7d)`
-                    : `${provider.sessionCount7d} local sessions (7d)`)}
-              </p>
-            </div>
-            <Sparkline data={provider.sparkline5h} color={sparkColor} />
+            ) : (
+              <div className="flex items-baseline gap-1.5">
+                <span
+                  className={`font-mono text-3xl font-semibold tracking-tight tabular-nums ${
+                    provider.status === 'healthy' ? 'text-zinc-50' : colors.text
+                  }`}
+                >
+                  {left5h === null ? '—' : `${left5h}%`}
+                </span>
+                {left5h !== null && <span className="font-mono text-xs text-zinc-500">left</span>}
+              </div>
+            )}
+
+            {leftWk !== null && (
+              <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                Weekly: {leftWk}% left
+              </span>
+            )}
           </div>
+
+          <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                left5h === null ? 'bg-zinc-800' : colors.bar
+              }`}
+              style={{ width: `${left5h ?? 0}%` }}
+            />
+          </div>
+
+          <p className="font-mono text-[11px] text-zinc-500 tabular-nums">
+            {provider.fiveHour.resetsAt ? formatCountdown(provider.fiveHour.resetsAt, nowMs) : 'Full capacity'}
+          </p>
         </div>
       )}
-    </article>
+    </div>
   );
 }

@@ -10,10 +10,9 @@ import type {
   SubQuotaState,
   SyncMode,
 } from '../../shared/types.js';
-import { DEFAULT_FIVE_HOUR_QUOTA_USD } from '../../shared/pricing.js';
 import { computeRoutingRecommendations } from '../../shared/routing.js';
 import { getActivePromo } from '../../shared/promos.js';
-import { getClaudeHookStatus } from '../claudeHook.js';
+import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
 import { buildDemoDashboard } from '../demo.js';
 import { loadState, STATE_FILE } from '../store.js';
@@ -108,15 +107,36 @@ export function mergeProvider(
       : state.settings.monthlySubUsd[scan.providerId] ?? 20;
 
   const activePromo = getActivePromo(scan.providerId, state.settings.promos, nowMs);
-  const promoMultiplier = activePromo?.multiplier ?? 1;
 
   const manualUpdatedMs = manual.updatedAt ? Date.parse(manual.updatedAt) : -1;
   const hasManualFiveHour = typeof manual.fiveHourUsedPercent === 'number';
   const hasManualWeekly = typeof manual.weeklyUsedPercent === 'number';
 
+  const hookStatus = scan.providerId === 'anthropic' ? getClaudeHookStatus() : null;
+  const liveClaude = scan.providerId === 'anthropic' ? readClaudeLiveQuota() : null;
+
+  // Timestamp-based priority so live official sources ALWAYS overwrite an older manual paste:
+  // - Claude Code: whenever claude_live.json was updated after manual.updatedAt, live wins immediately.
+  // - Codex: whenever the latest rollout log activity is newer than manual.updatedAt, live wins.
+  // - Antigravity: official `agy usage --json` always wins unless user manually calibrated in the last 5 min.
+  const liveSourceUpdatedMs =
+    scan.providerId === 'anthropic'
+      ? liveClaude?.updatedAt
+        ? Date.parse(liveClaude.updatedAt)
+        : -1
+      : scan.providerId === 'openai'
+        ? scan.lastActivityAt
+          ? Date.parse(scan.lastActivityAt)
+          : -1
+        : nowMs;
+
   const hasExactFiveHour = scan.exactFiveHour !== null;
   const useManualFiveHour =
-    hasManualFiveHour && (!hasExactFiveHour || manualUpdatedMs > nowMs - 2 * 60 * 60_000);
+    hasManualFiveHour &&
+    (!hasExactFiveHour ||
+      (scan.providerId === 'antigravity'
+        ? manualUpdatedMs > nowMs - 5 * 60_000
+        : manualUpdatedMs > liveSourceUpdatedMs));
 
   const rawFiveHourPct = useManualFiveHour
     ? manual.fiveHourUsedPercent!
@@ -129,10 +149,20 @@ export function mergeProvider(
   const effectiveFiveHourPct =
     norm5h.expired && rawFiveHourPct !== null && !hasExactFiveHour ? 0 : rawFiveHourPct;
 
-  const rawWeeklyPct = hasManualWeekly && (!scan.exactWeekly || manualUpdatedMs > nowMs - 2 * 60 * 60_000)
+  const useManualWeekly =
+    hasManualWeekly &&
+    (!scan.exactWeekly ||
+      (scan.providerId === 'antigravity'
+        ? manualUpdatedMs > nowMs - 5 * 60_000
+        : manualUpdatedMs > liveSourceUpdatedMs));
+
+  const rawWeeklyPct = useManualWeekly
     ? manual.weeklyUsedPercent!
     : scan.exactWeekly?.usedPercent ?? null;
-  const normWeekly = normalizeResetIso(manual.weeklyResetsAt ?? scan.exactWeekly?.resetsAt, nowMs);
+  const normWeekly = normalizeResetIso(
+    useManualWeekly ? (manual.weeklyResetsAt ?? scan.exactWeekly?.resetsAt) : scan.exactWeekly?.resetsAt,
+    nowMs,
+  );
 
   const creditsBalanceUsd =
     typeof manual.creditsBalanceUsd === 'number'
@@ -157,14 +187,17 @@ export function mergeProvider(
 
     subQuotas = baseSubs.map((sub) => {
       const m = manual.subQuotas?.[sub.id];
-      const useMan = typeof m?.usedPercent === 'number' && (!hasExactSubQuotas || manualUpdatedMs > nowMs - 2 * 60 * 60_000);
+      const useMan =
+        typeof m?.usedPercent === 'number' &&
+        (!hasExactSubQuotas || manualUpdatedMs > nowMs - 5 * 60_000);
       const rawPct = useMan ? m!.usedPercent! : sub.usedPercent;
       const norm = normalizeResetIso(useMan ? (m?.resetsAt ?? sub.resetsAt) : sub.resetsAt, nowMs);
       const pct = norm.expired && rawPct !== null && !hasExactSubQuotas ? 0 : rawPct;
 
-      const rawWkPct = typeof m?.weeklyUsedPercent === 'number' && !hasExactSubQuotas
-        ? m.weeklyUsedPercent
-        : sub.weeklyUsedPercent ?? null;
+      const rawWkPct =
+        typeof m?.weeklyUsedPercent === 'number' && (!hasExactSubQuotas || manualUpdatedMs > nowMs - 5 * 60_000)
+          ? m.weeklyUsedPercent
+          : sub.weeklyUsedPercent ?? null;
       const normWk = normalizeResetIso(sub.weeklyResetsAt ?? m?.weeklyResetsAt, nowMs);
 
       const status = computeHealth(pct, usingCredits, threshold);
@@ -175,16 +208,13 @@ export function mergeProvider(
         resetsAt: norm.resetsAt,
         weeklyUsedPercent: rawWkPct,
         weeklyResetsAt: normWk.resetsAt,
-        estimatedQuotaUsd:
-          typeof m?.estimatedQuotaUsd === 'number'
-            ? m.estimatedQuotaUsd
-            : DEFAULT_FIVE_HOUR_QUOTA_USD.antigravity / 2,
+        estimatedQuotaUsd: null,
         status,
         paceLabel:
           pct === null
             ? null
             : pct >= 100
-              ? 'Exhausted · waiting for reset'
+              ? 'Exhausted'
               : `${Math.round(100 - pct)}% left`,
       };
     });
@@ -202,7 +232,6 @@ export function mergeProvider(
   }
 
   const status = computeHealth(finalFiveHourPct, usingCredits, threshold);
-  const hookStatus = scan.providerId === 'anthropic' ? getClaudeHookStatus() : null;
 
   let syncMode: SyncMode;
   let syncLabel: ProviderView['syncLabel'];
@@ -247,13 +276,13 @@ export function mergeProvider(
       estimatedQuotaUsd:
         typeof manual.fiveHourQuotaUsd === 'number'
           ? manual.fiveHourQuotaUsd
-          : Number((DEFAULT_FIVE_HOUR_QUOTA_USD[scan.providerId] * promoMultiplier).toFixed(2)),
+          : null,
       windowMinutes: scan.exactFiveHour?.windowMinutes ?? 300,
     },
     weekly: {
       usedPercent: rawWeeklyPct === null ? null : Math.round(rawWeeklyPct),
       resetsAt: normWeekly.resetsAt,
-      estimatedQuotaUsd: monthlySubUsd,
+      estimatedQuotaUsd: null,
       windowMinutes: scan.exactWeekly?.windowMinutes ?? 10080,
     },
     credits: {
