@@ -156,8 +156,7 @@ export function renderUsageCardToCanvas(
   ctx.font = '500 14px "JetBrains Mono", monospace';
   ctx.fillText('100% local · zero logins · zero cloud', innerX, footerY);
 
-  const handle = data.settings.githubHandle || 'myofficeyura';
-  const watermark = `github.com/${handle}/tokendeck`;
+  const watermark = 'github.com/myofficeyura/tokendeck';
   const ww = ctx.measureText(watermark).width;
   ctx.fillStyle = '#A1A1AA';
   ctx.fillText(watermark, innerX + innerW - ww, footerY);

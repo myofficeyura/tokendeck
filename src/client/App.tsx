@@ -68,6 +68,15 @@ export default function App() {
     window.matchMedia?.('(display-mode: fullscreen), (display-mode: standalone)').matches;
   const isDeskMode = isDeskParam || Boolean(isStandalonePwa);
 
+  const isMobileUa =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const isNonLocalHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1';
+  const isPhoneClient = isMobileUa || isDeskParam || isNonLocalHost;
+
   const [demoMode, setDemoMode] = useState(initialDemo);
   const [selectedAgentId, setSelectedAgentId] = useState<ProviderId | null>(initialAgent);
   const [detailSection, setDetailSection] = useState<DetailSection>('overview');
@@ -431,12 +440,19 @@ export default function App() {
 
   if (!data) return null;
 
+  const isHomeView = !selectedProvider;
+
   return (
-    <div className="flex min-h-dvh flex-col bg-[#09090B] text-[#FAFAFA]">
+    <div
+      className={`flex w-full flex-col bg-[#09090B] text-[#FAFAFA] ${
+        isHomeView ? 'h-dvh overflow-hidden' : 'min-h-dvh'
+      }`}
+    >
       <Header
         mode={data.mode}
         isRefreshing={isScanning || Boolean(data.refreshing)}
         isFullscreen={isFullscreen}
+        showPhoneButton={!isPhoneClient}
         backLabel={backLabel}
         title={headerTitle}
         onBack={handleBack}
@@ -463,8 +479,8 @@ export default function App() {
           />
         </main>
       ) : (
-        <main className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col justify-center px-3 py-3 sm:px-5 sm:py-4 lg:px-6 lg:py-5">
-          <div className="view-slide-back grid grid-cols-1 items-stretch gap-3 md:grid-cols-3 md:gap-3.5 lg:gap-4">
+        <main className="flex min-h-0 w-full flex-1 flex-col p-2 sm:p-3 lg:p-4 xl:p-5 [@media(max-height:520px)]:p-1.5">
+          <div className="view-slide-back grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1.08fr)_minmax(0,1fr)] gap-2 sm:grid-cols-3 sm:grid-rows-1 sm:gap-3 lg:gap-4 [@media(max-height:520px)]:gap-2">
             {data.providers.map((provider) => (
               <ProviderCard
                 key={provider.id}
@@ -480,7 +496,7 @@ export default function App() {
           </div>
 
           {!isFullscreen && !isDeskMode && (
-            <p className="mt-3 text-center font-mono text-[10.5px] text-zinc-600">
+            <p className="mt-2.5 hidden shrink-0 text-center font-mono text-[10.5px] text-zinc-600 lg:block [@media(max-height:520px)]:hidden">
               {data.mode === 'demo'
                 ? 'Demo data · click any agent to inspect'
                 : '100% local · click any agent for sync & activity'}
@@ -508,6 +524,7 @@ export default function App() {
         providers={data.providers}
         mode={data.mode}
         privacyShield={data.settings.privacyShield}
+        showPhoneAction={!isPhoneClient}
         onClose={() => setPaletteOpen(false)}
         onOpenProvider={handleOpenProvider}
         onToggleDemo={toggleDemo}

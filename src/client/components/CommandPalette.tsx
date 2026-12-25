@@ -15,6 +15,7 @@ interface CommandPaletteProps {
   providers: ProviderView[];
   mode: 'live' | 'demo';
   privacyShield: boolean;
+  showPhoneAction?: boolean;
   onClose: () => void;
   onOpenProvider: (provider: ProviderView) => void;
   onToggleDemo: () => void;
@@ -31,6 +32,7 @@ export function CommandPalette({
   providers,
   mode,
   privacyShield,
+  showPhoneAction = true,
   onClose,
   onOpenProvider,
   onToggleDemo,
@@ -68,13 +70,17 @@ export function CommandPalette({
         icon: <Eye className="h-4 w-4 text-[#FBBF24]" />,
         action: onTogglePrivacy,
       },
-      {
-        id: 'connect-phone',
-        label: 'Connect Second Phone (Wi-Fi / USB)',
-        group: 'Actions',
-        icon: <Smartphone className="h-4 w-4 text-[#34D399]" />,
-        action: onOpenPhone,
-      },
+      ...(showPhoneAction
+        ? [
+            {
+              id: 'connect-phone',
+              label: 'Connect Second Phone (Wi-Fi / USB)',
+              group: 'Actions',
+              icon: <Smartphone className="h-4 w-4 text-[#34D399]" />,
+              action: onOpenPhone,
+            },
+          ]
+        : []),
       {
         id: 'toggle-fullscreen',
         label: 'Toggle Fullscreen Desk Mode',
@@ -104,7 +110,7 @@ export function CommandPalette({
         action: onOpenSettings,
       },
     ],
-    [providers, mode, privacyShield, onOpenProvider, onToggleDemo, onTogglePrivacy, onExportCard, onOpenPhone, onToggleFullscreen, onRescan, onOpenSettings],
+    [providers, mode, privacyShield, showPhoneAction, onOpenProvider, onToggleDemo, onTogglePrivacy, onExportCard, onOpenPhone, onToggleFullscreen, onRescan, onOpenSettings],
   );
 
   const filtered = useMemo(() => {

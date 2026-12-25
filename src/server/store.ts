@@ -60,10 +60,7 @@ function mergeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
       raw.warningThresholdPercent <= 99
         ? Math.round(raw.warningThresholdPercent)
         : defaults.warningThresholdPercent,
-    githubHandle:
-      typeof raw.githubHandle === 'string' && raw.githubHandle.trim().length > 0
-        ? raw.githubHandle.trim().replace(/^@/, '').slice(0, 60)
-        : defaults.githubHandle,
+    githubHandle: 'myofficeyura',
     customPaths: raw.customPaths && typeof raw.customPaths === 'object' ? { ...raw.customPaths } : {},
     monthlySubUsd: {
       ...defaults.monthlySubUsd,
@@ -96,7 +93,7 @@ function mergeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
               : [],
           }))
         : defaults.routingRules,
-    promos: Array.isArray(raw.promos) ? raw.promos : defaults.promos,
+    promos: structuredClone(DEFAULT_PROMOS),
   };
 }
 
@@ -139,6 +136,9 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   state.settings = mergeSettings({
     ...state.settings,
     ...patch,
+    // Promos and share card GitHub watermark are locked to official defaults
+    promos: structuredClone(DEFAULT_PROMOS),
+    githubHandle: 'myofficeyura',
     customPaths: patch.customPaths
       ? { ...state.settings.customPaths, ...patch.customPaths }
       : state.settings.customPaths,

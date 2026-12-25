@@ -1,6 +1,6 @@
 {
   "name": "tokendeck",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "100% local-first web dashboard for live AI coding quotas across Claude Code, Codex, and Antigravity — zero guesswork, zero cloud telemetry.",
   "type": "module",
   "license": "MIT",

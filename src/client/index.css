@@ -65,6 +65,27 @@
   animation: slideInLeft 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.desk-subhead {
+  display: none;
+}
+
+@media (min-width: 1024px) and (min-height: 580px) {
+  .desk-subhead {
+    display: block;
+  }
+}
+
+@media (max-height: 520px) {
+  .desk-header {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+  .desk-card {
+    padding: 0.5rem;
+    border-radius: 0.875rem;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

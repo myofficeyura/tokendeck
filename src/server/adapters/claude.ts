@@ -187,6 +187,17 @@ function parseClaudeFile(file: string, st: fs.Stats): CachedClaudeFile {
   return entry;
 }
 
+function parseClaudeResetMs(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw > 1e12 ? raw : raw * 1000;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 export class ClaudeAdapter implements ProviderAdapter {
   readonly id = 'anthropic' as const;
   readonly displayName = 'Claude Code';
@@ -387,8 +398,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     let exactWeekly: QuotaWindowState | null = null;
 
     if (live?.five_hour && typeof live.five_hour.used_percentage === 'number') {
-      const resetsAtMs =
-        typeof live.five_hour.resets_at === 'number' ? live.five_hour.resets_at * 1000 : null;
+      const resetsAtMs = parseClaudeResetMs(live.five_hour.resets_at);
       const expired = resetsAtMs !== null && resetsAtMs <= ctx.nowMs;
       exactFiveHour = {
         usedPercent: expired ? 0 : Math.min(100, Math.max(0, Math.round(live.five_hour.used_percentage))),
@@ -399,8 +409,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
 
     if (live?.seven_day && typeof live.seven_day.used_percentage === 'number') {
-      const resetsAtMs =
-        typeof live.seven_day.resets_at === 'number' ? live.seven_day.resets_at * 1000 : null;
+      const resetsAtMs = parseClaudeResetMs(live.seven_day.resets_at);
       const expired = resetsAtMs !== null && resetsAtMs <= ctx.nowMs;
       exactWeekly = {
         usedPercent: expired ? 0 : Math.min(100, Math.max(0, Math.round(live.seven_day.used_percentage))),

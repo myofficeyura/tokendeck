@@ -73,7 +73,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   };
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, localOnly: true, version: '2.5.0', defaultDemo });
+    res.json({ ok: true, localOnly: true, version: '2.6.0', defaultDemo });
   });
 
   app.get('/api/events', (req, res) => {

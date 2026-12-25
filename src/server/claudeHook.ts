@@ -14,11 +14,11 @@ export interface ClaudeLivePayload {
   updatedAt: string;
   five_hour?: {
     used_percentage?: number;
-    resets_at?: number;
+    resets_at?: number | string | null;
   } | null;
   seven_day?: {
     used_percentage?: number;
-    resets_at?: number;
+    resets_at?: number | string | null;
   } | null;
   model?: string | null;
 }

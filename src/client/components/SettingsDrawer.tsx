@@ -7,21 +7,17 @@ import {
   EyeOff,
   FolderCheck,
   FolderX,
-  Share2,
   Sparkles,
   X,
 } from 'lucide-react';
 import type {
   AppSettings,
   LocalPathInfo,
-  PromoRule,
   ProviderId,
 } from '../../shared/types.js';
-import { isPromoExpired } from '../../shared/promos.js';
 import { fetchLocalPaths } from '../lib/api.js';
-import { isoToDatetimeLocalValue } from '../lib/format.js';
 
-export type SettingsPage = 'menu' | 'promos' | 'alerts' | 'paths' | 'share';
+export type SettingsPage = 'menu' | 'alerts' | 'paths';
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -68,24 +64,20 @@ export function SettingsDrawer({
   onTestAlert,
 }: SettingsDrawerProps) {
   const [page, setPage] = useState<SettingsPage>('menu');
-  const [promos, setPromos] = useState<PromoRule[]>(settings.promos);
   const [customPaths, setCustomPaths] = useState<Partial<Record<ProviderId, string>>>(
     settings.customPaths,
   );
   const [alertsEnabled, setAlertsEnabled] = useState(settings.alertsEnabled);
   const [threshold, setThreshold] = useState(String(settings.warningThresholdPercent));
-  const [githubHandle, setGithubHandle] = useState(settings.githubHandle);
   const [pathsInfo, setPathsInfo] = useState<LocalPathInfo[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setPage('menu');
-    setPromos(structuredClone(settings.promos));
     setCustomPaths({ ...settings.customPaths });
     setAlertsEnabled(settings.alertsEnabled);
     setThreshold(String(settings.warningThresholdPercent));
-    setGithubHandle(settings.githubHandle);
     fetchLocalPaths()
       .then(setPathsInfo)
       .catch(() => setPathsInfo([]));
@@ -97,11 +89,9 @@ export function SettingsDrawer({
     setSaving(true);
     try {
       await onSaveSettings({
-        promos,
         customPaths,
         alertsEnabled,
         warningThresholdPercent: Math.min(99, Math.max(50, Number(threshold) || 85)),
-        githubHandle: githubHandle.trim().replace(/^@/, '') || 'myofficeyura',
       });
       onClose();
     } finally {
@@ -110,15 +100,11 @@ export function SettingsDrawer({
   };
 
   const pageTitle =
-    page === 'promos'
-      ? 'Usage Promos'
-      : page === 'alerts'
-        ? 'Alerts'
-        : page === 'paths'
-          ? 'Local Paths'
-          : page === 'share'
-            ? 'Share Card'
-            : 'Settings';
+    page === 'alerts'
+      ? 'Alerts'
+      : page === 'paths'
+        ? 'Local Paths'
+        : 'Settings';
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]">
@@ -199,21 +185,6 @@ export function SettingsDrawer({
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
                 <button
                   type="button"
-                  onClick={() => setPage('promos')}
-                  className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
-                >
-                  <div className="flex items-center gap-3">
-                    <Sparkles className="h-4 w-4 text-[#34D399]" />
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">Usage Promos</p>
-                      <p className="text-xs text-zinc-500">2x holiday dates &amp; multipliers</p>
-                    </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-zinc-600" />
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => setPage('alerts')}
                   className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
                 >
@@ -241,93 +212,7 @@ export function SettingsDrawer({
                   </div>
                   <ChevronRight className="h-4 w-4 text-zinc-600" />
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPage('share')}
-                  className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
-                >
-                  <div className="flex items-center gap-3">
-                    <Share2 className="h-4 w-4 text-zinc-300" />
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">Share Card</p>
-                      <p className="text-xs text-zinc-500">GitHub watermark handle</p>
-                    </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-zinc-600" />
-                </button>
               </div>
-            </div>
-          )}
-
-          {page === 'promos' && (
-            <div className="view-slide-in space-y-3">
-              <p className="text-xs text-zinc-500">
-                Date-tracked promotions automatically expire and revert to 1x.
-              </p>
-              {promos.map((promo, idx) => {
-                const expired = isPromoExpired(promo);
-                return (
-                  <div
-                    key={promo.id}
-                    className="rounded-xl border border-white/10 bg-[#111114] p-3.5 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <label className="flex items-center gap-2 text-xs font-medium text-zinc-100">
-                        <input
-                          type="checkbox"
-                          checked={promo.enabled}
-                          onChange={(e) =>
-                            setPromos((prev) =>
-                              prev.map((p, i) =>
-                                i === idx ? { ...p, enabled: e.target.checked } : p,
-                              ),
-                            )
-                          }
-                          className="h-3.5 w-3.5 accent-[#34D399]"
-                        />
-                        <span>{promo.label}</span>
-                      </label>
-                      <span className="font-mono text-[10px] text-[#6EE7B7]">
-                        {expired ? 'Expired' : promo.enabled ? 'Active' : 'Off'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        step="0.5"
-                        value={promo.multiplier}
-                        onChange={(e) =>
-                          setPromos((prev) =>
-                            prev.map((p, i) =>
-                              i === idx
-                                ? { ...p, multiplier: Math.max(1, Number(e.target.value) || 1) }
-                                : p,
-                            ),
-                          )
-                        }
-                        className="rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none"
-                      />
-                      <input
-                        type="datetime-local"
-                        value={isoToDatetimeLocalValue(promo.endsAt)}
-                        onChange={(e) => {
-                          const d = new Date(e.target.value);
-                          if (Number.isNaN(d.getTime())) return;
-                          setPromos((prev) =>
-                            prev.map((p, i) =>
-                              i === idx ? { ...p, endsAt: d.toISOString() } : p,
-                            ),
-                          );
-                        }}
-                        className="rounded-lg border border-white/10 bg-[#09090B] px-2 py-1.5 font-mono text-[10.5px] text-zinc-100 outline-none"
-                      />
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           )}
 
@@ -400,22 +285,6 @@ export function SettingsDrawer({
                   />
                 </div>
               ))}
-            </div>
-          )}
-
-          {page === 'share' && (
-            <div className="view-slide-in rounded-xl border border-white/10 bg-[#111114] p-4 space-y-2">
-              <label className="text-xs text-zinc-400">GitHub Handle Watermark</label>
-              <input
-                type="text"
-                value={githubHandle}
-                onChange={(e) => setGithubHandle(e.target.value)}
-                placeholder="myofficeyura"
-                className="w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-100 outline-none"
-              />
-              <p className="font-mono text-[10.5px] text-zinc-500">
-                github.com/{githubHandle.replace(/^@/, '') || 'myofficeyura'}/tokendeck
-              </p>
             </div>
           )}
         </div>
