@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Eye, EyeOff, X } from 'lucide-react';
 import type { DashboardResponse } from '../../shared/types.js';
-import { type CardFormat, renderUsageCardToCanvas } from '../lib/exportCard.js';
+import { renderUsageCardToCanvas } from '../lib/exportCard.js';
 
 interface ExportCardModalProps {
   open: boolean;
@@ -16,7 +16,6 @@ export function ExportCardModal({
   defaultPrivacyShield,
   onClose,
 }: ExportCardModalProps) {
-  const [format, setFormat] = useState<CardFormat>('square');
   const [maskDollars, setMaskDollars] = useState(defaultPrivacyShield);
   const [copied, setCopied] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -30,15 +29,15 @@ export function ExportCardModal({
 
   useEffect(() => {
     if (!open || !data || !canvasRef.current) return;
-    renderUsageCardToCanvas(canvasRef.current, data, format, maskDollars);
-  }, [open, data, format, maskDollars]);
+    renderUsageCardToCanvas(canvasRef.current, data, maskDollars);
+  }, [open, data, maskDollars]);
 
   if (!open || !data) return null;
 
   const handleDownload = () => {
     if (!canvasRef.current) return;
     const link = document.createElement('a');
-    link.download = `tokendeck-${format}-${new Date().toISOString().slice(0, 10)}.png`;
+    link.download = `tokendeck-1x1-${new Date().toISOString().slice(0, 10)}.png`;
     link.href = canvasRef.current.toDataURL('image/png');
     link.click();
   };
@@ -64,13 +63,13 @@ export function ExportCardModal({
         role="dialog"
         aria-modal="true"
         aria-label="Export shareable PNG usage card"
-        className="relative z-10 flex w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-white/12 bg-[#111114]"
+        className="relative z-10 flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/12 bg-[#111114]"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Shareable Usage Card</h2>
+            <h2 className="text-sm font-semibold text-zinc-100">Share Usage Card</h2>
             <p className="text-[11px] text-zinc-500">
-              Rendered 100% client-side · ready for X, LinkedIn, Instagram &amp; TikTok
+              Rendered 100% locally · ready to post
             </p>
           </div>
           <button
@@ -84,30 +83,9 @@ export function ExportCardModal({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/6 bg-[#0D0D10] px-5 py-2.5">
-          <div className="inline-flex rounded-lg border border-white/10 bg-[#111114] p-0.5">
-            <button
-              type="button"
-              onClick={() => setFormat('square')}
-              className={`rounded-md px-3 py-1 font-mono text-[11px] font-medium transition-colors ${
-                format === 'square'
-                  ? 'bg-zinc-100 text-zinc-950'
-                  : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              1:1 (1080×1080)
-            </button>
-            <button
-              type="button"
-              onClick={() => setFormat('landscape')}
-              className={`rounded-md px-3 py-1 font-mono text-[11px] font-medium transition-colors ${
-                format === 'landscape'
-                  ? 'bg-zinc-100 text-zinc-950'
-                  : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              1200×630 (X / LinkedIn)
-            </button>
-          </div>
+          <span className="inline-flex items-center rounded-md border border-white/10 bg-[#111114] px-2.5 py-1 font-mono text-[11px] font-medium text-zinc-200">
+            1:1 · 1080×1080
+          </span>
 
           <button
             type="button"
@@ -123,12 +101,10 @@ export function ExportCardModal({
           </button>
         </div>
 
-        <div className="flex max-h-[60vh] items-center justify-center overflow-auto bg-[#09090B] p-5">
+        <div className="flex max-h-[62vh] items-center justify-center overflow-auto bg-[#09090B] p-5">
           <canvas
             ref={canvasRef}
-            className={`rounded-lg border border-white/10 shadow-2xl ${
-              format === 'square' ? 'max-h-[46vh] w-auto' : 'h-auto w-full max-w-2xl'
-            }`}
+            className="max-h-[52vh] w-auto rounded-lg border border-white/10 shadow-2xl"
           />
         </div>
 

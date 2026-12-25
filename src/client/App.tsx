@@ -20,6 +20,30 @@ import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ExportCardModal } from './components/ExportCardModal.tsx';
 
+const LIVE_CACHE_KEY = 'tokendeck_live_cache_v24';
+
+function readCachedLiveDashboard(): DashboardResponse | null {
+  try {
+    const raw = localStorage.getItem(LIVE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DashboardResponse;
+    if (parsed && Array.isArray(parsed.providers) && parsed.providers.length > 0 && parsed.settings) {
+      return { ...parsed, refreshing: true };
+    }
+  } catch {
+    // Ignore invalid cache
+  }
+  return null;
+}
+
+function writeCachedLiveDashboard(data: DashboardResponse): void {
+  try {
+    localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 interface ToastMessage {
   id: number;
   title: string;
@@ -40,8 +64,10 @@ export default function App() {
   const [demoMode, setDemoMode] = useState(initialDemo);
   const [selectedAgentId, setSelectedAgentId] = useState<ProviderId | null>(initialAgent);
   const [detailSection, setDetailSection] = useState<DetailSection>('overview');
-  const [data, setData] = useState<DashboardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DashboardResponse | null>(() =>
+    initialDemo ? null : readCachedLiveDashboard(),
+  );
+  const [loading, setLoading] = useState(() => (initialDemo ? true : !readCachedLiveDashboard()));
   const [error, setError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [installingHook, setInstallingHook] = useState(false);
@@ -88,6 +114,9 @@ export default function App() {
     try {
       const res = await fetchDashboard({ demo, refresh });
       setData(res);
+      if (!demo) {
+        writeCachedLiveDashboard(res);
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach local tokendeck server.');
@@ -100,15 +129,31 @@ export default function App() {
     load(demoMode);
   }, [demoMode, load]);
 
+  // Parent clock ticks every 30s; sub-hour countdowns tick locally inside LiveCountdown
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
 
+  // Real-time SSE updates when background `agy usage --json` finishes + 60s fallback poll
   useEffect(() => {
     if (demoMode) return;
-    const poll = setInterval(() => load(false, false), 30_000);
-    return () => clearInterval(poll);
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource('/api/events');
+      source.addEventListener('update', () => {
+        void load(false, false);
+      });
+    } catch {
+      // Fallback poll handles environments without EventSource
+    }
+    const poll = setInterval(() => {
+      void load(false, false);
+    }, 60_000);
+    return () => {
+      source?.close();
+      clearInterval(poll);
+    };
   }, [demoMode, load]);
 
   useEffect(() => {
@@ -150,33 +195,39 @@ export default function App() {
     }
   }, [data, notifyUser]);
 
-  const handleSaveSettings = async (patch: Partial<AppSettings>) => {
-    const updated = await saveSettings(patch, demoMode);
-    setData(updated);
-  };
+  const handleSaveSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const updated = await saveSettings(patch, demoMode);
+      setData(updated);
+      if (!demoMode) writeCachedLiveDashboard(updated);
+    },
+    [demoMode],
+  );
 
-  const handleTogglePrivacy = () => {
+  const handleTogglePrivacy = useCallback(() => {
     if (!data) return;
-    handleSaveSettings({ privacyShield: !data.settings.privacyShield });
-  };
+    void handleSaveSettings({ privacyShield: !data.settings.privacyShield });
+  }, [data, handleSaveSettings]);
 
-  const handleRescan = async () => {
+  const handleRescan = useCallback(async () => {
     setIsScanning(true);
     try {
       const updated = await rescanProviders(demoMode);
       setData(updated);
+      if (!demoMode) writeCachedLiveDashboard(updated);
       pushToast('Refreshed', 'Synced from official local sources.', 'healthy');
     } finally {
       setIsScanning(false);
     }
-  };
+  }, [demoMode, pushToast]);
 
-  const handleInstallClaudeHook = async () => {
+  const handleInstallClaudeHook = useCallback(async () => {
     setInstallingHook(true);
     try {
       const res = await installClaudeHookApi();
       setDemoMode(false);
       setData(res.dashboard);
+      writeCachedLiveDashboard(res.dashboard);
       pushToast('Claude Code linked', 'Updates automatically on your next prompt.', 'healthy');
     } catch (err) {
       pushToast(
@@ -187,31 +238,35 @@ export default function App() {
     } finally {
       setInstallingHook(false);
     }
-  };
+  }, [pushToast]);
 
-  const handleManualSave = async (
-    providerId: ProviderId,
-    manual: ProviderManualState,
-    customPath: string | null,
-  ) => {
-    if (data && (data.settings.customPaths[providerId] ?? null) !== customPath) {
-      await saveSettings(
-        {
-          customPaths: {
-            ...data.settings.customPaths,
-            [providerId]: customPath ?? '',
+  const handleManualSave = useCallback(
+    async (
+      providerId: ProviderId,
+      manual: ProviderManualState,
+      customPath: string | null,
+    ) => {
+      if (data && (data.settings.customPaths[providerId] ?? null) !== customPath) {
+        await saveSettings(
+          {
+            customPaths: {
+              ...data.settings.customPaths,
+              [providerId]: customPath ?? '',
+            },
           },
-        },
-        false,
-      );
-    }
-    const result = await saveManualSync(providerId, manual);
-    setDemoMode(false);
-    setData(result.dashboard);
-    pushToast('Saved', 'Next live prompt updates automatically.', 'healthy');
-  };
+          false,
+        );
+      }
+      const result = await saveManualSync(providerId, manual);
+      setDemoMode(false);
+      setData(result.dashboard);
+      writeCachedLiveDashboard(result.dashboard);
+      pushToast('Saved', 'Next live prompt updates automatically.', 'healthy');
+    },
+    [data, pushToast],
+  );
 
-  const toggleDemo = () => {
+  const toggleDemo = useCallback(() => {
     setDemoMode((prev) => {
       const next = !prev;
       const url = new URL(window.location.href);
@@ -220,7 +275,12 @@ export default function App() {
       window.history.replaceState({}, '', url.toString());
       return next;
     });
-  };
+  }, []);
+
+  const handleOpenProvider = useCallback((p: { id: ProviderId }) => {
+    setDetailSection('overview');
+    setSelectedAgentId(p.id);
+  }, []);
 
   const selectedProvider =
     selectedAgentId && data
@@ -253,7 +313,7 @@ export default function App() {
 
   if (loading && !data) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#09090B] text-zinc-400">
+      <div className="flex min-h-dvh items-center justify-center bg-[#09090B] text-zinc-400">
         <div className="flex items-center gap-2.5 font-mono text-xs">
           <span className="h-2 w-2 animate-pulse rounded-sm bg-[#34D399]" />
           <span>Loading live quotas…</span>
@@ -262,9 +322,9 @@ export default function App() {
     );
   }
 
-  if (error || !data) {
+  if (error && !data) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#09090B] px-4">
+      <div className="flex min-h-dvh items-center justify-center bg-[#09090B] px-4">
         <div className="max-w-sm rounded-2xl border border-white/10 bg-[#111114] p-6 text-center">
           <p className="text-sm font-semibold text-zinc-100">Unable to load tokendeck</p>
           <p className="mt-2 text-xs text-zinc-400">{error ?? 'Local API did not respond.'}</p>
@@ -280,24 +340,23 @@ export default function App() {
     );
   }
 
+  if (!data) return null;
+
   return (
-    <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
+    <div className="flex min-h-dvh flex-col bg-[#09090B] text-[#FAFAFA]">
       <Header
         mode={data.mode}
-        privacyShield={data.settings.privacyShield}
-        isScanning={isScanning}
+        isRefreshing={isScanning || Boolean(data.refreshing)}
         backLabel={backLabel}
         title={headerTitle}
         onBack={handleBack}
-        onToggleDemo={toggleDemo}
-        onTogglePrivacy={handleTogglePrivacy}
         onRescan={handleRescan}
         onOpenShare={() => setShareOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main className="mx-auto max-w-3xl px-4 py-6 sm:px-5 sm:py-8">
-        {selectedProvider ? (
+      {selectedProvider ? (
+        <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-5 sm:px-5 sm:py-6">
           <AgentDetailView
             provider={selectedProvider}
             section={detailSection}
@@ -310,8 +369,10 @@ export default function App() {
             onSaveManual={handleManualSave}
             onInstallClaudeHook={handleInstallClaudeHook}
           />
-        ) : (
-          <div className="view-slide-back space-y-3.5">
+        </main>
+      ) : (
+        <main className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col justify-center px-3 py-3 sm:px-5 sm:py-4 lg:px-6 lg:py-5">
+          <div className="view-slide-back grid grid-cols-1 items-stretch gap-3 md:grid-cols-3 md:gap-3.5 lg:gap-4">
             {data.providers.map((provider) => (
               <ProviderCard
                 key={provider.id}
@@ -320,28 +381,28 @@ export default function App() {
                 isDemo={data.mode === 'demo'}
                 nowMs={nowMs}
                 installingHook={installingHook}
-                onOpen={(p) => {
-                  setDetailSection('overview');
-                  setSelectedAgentId(p.id);
-                }}
+                onOpen={handleOpenProvider}
                 onInstallClaudeHook={handleInstallClaudeHook}
               />
             ))}
-
-            <p className="pt-3 text-center font-mono text-[10.5px] text-zinc-600">
-              {data.mode === 'demo'
-                ? 'Demo data · click any agent to inspect'
-                : '100% local · tap any agent for sync & activity'}
-            </p>
           </div>
-        )}
-      </main>
+
+          <p className="mt-3 text-center font-mono text-[10.5px] text-zinc-600">
+            {data.mode === 'demo'
+              ? 'Demo data · click any agent to inspect'
+              : '100% local · click any agent for sync & activity'}
+          </p>
+        </main>
+      )}
 
       <SettingsDrawer
         open={settingsOpen}
+        mode={data.mode}
         settings={data.settings}
         privacyShield={data.settings.privacyShield}
         onClose={() => setSettingsOpen(false)}
+        onToggleDemo={toggleDemo}
+        onTogglePrivacy={handleTogglePrivacy}
         onSaveSettings={handleSaveSettings}
         onTestAlert={() =>
           notifyUser('tokendeck test alert', 'Low quota and reset notifications work.', 'healthy')
@@ -354,10 +415,7 @@ export default function App() {
         mode={data.mode}
         privacyShield={data.settings.privacyShield}
         onClose={() => setPaletteOpen(false)}
-        onOpenProvider={(p) => {
-          setDetailSection('overview');
-          setSelectedAgentId(p.id);
-        }}
+        onOpenProvider={handleOpenProvider}
         onToggleDemo={toggleDemo}
         onTogglePrivacy={handleTogglePrivacy}
         onExportCard={() => setShareOpen(true)}

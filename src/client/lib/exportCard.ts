@@ -1,8 +1,6 @@
 import type { DashboardResponse } from '../../shared/types.js';
 import { formatCurrency, formatTokens } from './format.js';
 
-export type CardFormat = 'landscape' | 'square';
-
 function roundRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -23,12 +21,10 @@ function roundRect(
 export function renderUsageCardToCanvas(
   canvas: HTMLCanvasElement,
   data: DashboardResponse,
-  format: CardFormat,
   privacyShield: boolean,
 ): void {
-  const isSquare = format === 'square';
-  const W = isSquare ? 1080 : 1200;
-  const H = isSquare ? 1080 : 630;
+  const W = 1080;
+  const H = 1080;
   const dpr = 2;
 
   canvas.width = W * dpr;
@@ -47,7 +43,7 @@ export function renderUsageCardToCanvas(
     }
   }
 
-  const pad = isSquare ? 54 : 46;
+  const pad = 54;
   roundRect(ctx, pad, pad, W - pad * 2, H - pad * 2, 26);
   ctx.fillStyle = '#111114';
   ctx.fill();
@@ -78,23 +74,23 @@ export function renderUsageCardToCanvas(
   const totalTokens = data.providers.reduce((sum, p) => sum + p.tokensLifetime.total, 0);
   const totalSessions = data.providers.reduce((sum, p) => sum + p.sessionCountLifetime, 0);
 
-  y += isSquare ? 78 : 54;
+  y += 78;
   ctx.fillStyle = '#71717A';
   ctx.font = '500 14px "JetBrains Mono", monospace';
   ctx.fillText('TOTAL LIFETIME USAGE', innerX, y);
 
-  y += isSquare ? 70 : 54;
+  y += 70;
   ctx.fillStyle = '#FAFAFA';
-  ctx.font = `600 ${isSquare ? 68 : 50}px "JetBrains Mono", monospace`;
+  ctx.font = '600 68px "JetBrains Mono", monospace';
   const tokStr = `${formatTokens(totalTokens)} tok`;
   ctx.fillText(tokStr, innerX, y);
 
   const tokW = ctx.measureText(tokStr).width;
   ctx.fillStyle = '#34D399';
-  ctx.font = `500 ${isSquare ? 28 : 22}px "JetBrains Mono", monospace`;
+  ctx.font = '500 28px "JetBrains Mono", monospace';
   ctx.fillText(`·  ${totalSessions} sessions`, innerX + tokW + 22, y - 6);
 
-  y += isSquare ? 48 : 30;
+  y += 48;
   ctx.strokeStyle = 'rgba(255,255,255,0.08)';
   ctx.beginPath();
   ctx.moveTo(innerX, y);
@@ -102,8 +98,8 @@ export function renderUsageCardToCanvas(
   ctx.stroke();
 
   // Per-agent rows: Name + Lifetime Tokens & Sessions + % left bar
-  y += isSquare ? 66 : 48;
-  const rowGap = isSquare ? 185 : 98;
+  y += 66;
+  const rowGap = 185;
   data.providers.forEach((p, idx) => {
     const ry = y + idx * rowGap;
     const leftPct = p.fiveHour.usedPercent === null ? null : Math.max(0, 100 - p.fiveHour.usedPercent);
@@ -115,16 +111,15 @@ export function renderUsageCardToCanvas(
           : '#34D399';
 
     ctx.fillStyle = '#FAFAFA';
-    ctx.font = `600 ${isSquare ? 32 : 24}px Inter, system-ui, sans-serif`;
+    ctx.font = '600 32px Inter, system-ui, sans-serif';
     ctx.fillText(p.name, innerX, ry);
 
-    // Tokens & sessions directly under the agent name
     ctx.fillStyle = '#A1A1AA';
-    ctx.font = `500 ${isSquare ? 20 : 15}px "JetBrains Mono", monospace`;
+    ctx.font = '500 20px "JetBrains Mono", monospace';
     ctx.fillText(
       `${formatTokens(p.tokensLifetime.total)} tokens  ·  ${p.sessionCountLifetime} sessions`,
       innerX,
-      ry + (isSquare ? 34 : 24),
+      ry + 34,
     );
 
     const metric = p.credits.usingCredits
@@ -133,12 +128,12 @@ export function renderUsageCardToCanvas(
         ? p.syncLabel
         : `${leftPct}% left`;
     ctx.fillStyle = barColor;
-    ctx.font = `600 ${isSquare ? 36 : 26}px "JetBrains Mono", monospace`;
+    ctx.font = '600 36px "JetBrains Mono", monospace';
     const mw = ctx.measureText(metric).width;
     ctx.fillText(metric, innerX + innerW - mw, ry + 6);
 
-    const barY = ry + (isSquare ? 60 : 40);
-    const barH = isSquare ? 16 : 11;
+    const barY = ry + 60;
+    const barH = 16;
     roundRect(ctx, innerX, barY, innerW, barH, barH / 2);
     ctx.fillStyle = 'rgba(255,255,255,0.07)';
     ctx.fill();

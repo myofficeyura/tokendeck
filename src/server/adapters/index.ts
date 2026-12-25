@@ -5,6 +5,6 @@ import { AntigravityAdapter } from './antigravity.js';
 
 export const PROVIDER_ADAPTERS: ProviderAdapter[] = [
   new ClaudeAdapter(),
-  new CodexAdapter(),
   new AntigravityAdapter(),
+  new CodexAdapter(),
 ];

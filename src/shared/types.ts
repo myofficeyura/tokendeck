@@ -278,6 +278,7 @@ export interface DashboardSummary {
 export interface DashboardResponse {
   mode: 'live' | 'demo';
   generatedAt: string;
+  refreshing?: boolean;
   providers: ProviderView[];
   routing: RoutingRecommendation[];
   summary: DashboardSummary;

@@ -49,11 +49,13 @@ npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open
 
 ## Design & Features
 
+- **1-Screen 3-Column Layout** — **Claude Code** (left), **Antigravity** (center, 4 bars), and **Codex** (right) fit side-by-side in a single viewport at 100% zoom with zero scrolling, adapting cleanly to desktop, tablet, mobile portrait, and mobile landscape.
+- **Instant Local Response** — Persistent file-index caching (`~/.tokendeck/file_index.json`), non-blocking Stale-While-Revalidate updates for `agy usage --json`, `localStorage` instant paint, and live SSE push (`/api/events`) keep dashboard loads instant.
 - **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **time-interval pace marker** showing green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.
 - **Phone-Settings Drill-Down** — Tap any agent to slide into **Live Sync & Calibrate**, **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions), and **Plan & Credits** with clean `← Back` navigation.
-- **1:1 Share Card Default** — Exports crisp `1080×1080` square PNG cards (plus `1200×630` landscape) featuring **total lifetime tokens & sessions** across every agent alongside exact `% left`.
+- **1:1 Share Card** — Exports crisp `1080×1080` square PNG cards featuring **total lifetime tokens & sessions** across every agent alongside exact `% left`.
 - **Date-Aware 2x Promo Tracking** — Shows Claude's Holiday 2x Promo through Jan 3, 2027 4:00 PM PT and reverts automatically after expiry.
-- **Privacy Shield, Alerts & Shareable PNG Card** — Blur balances in one click, get notified before credit overflow or on resets, and export clean `1200×630` / `1080×1080` PNG cards.
+- **Privacy Shield, Demo Mode & Alerts** — Toggle Privacy Shield (blur balances & paths) and Demo Mode cleanly inside Settings, and get notified before credit overflow or on resets.
 - **100% Local & Private** — Strictly bound to `127.0.0.1`. Zero logins, zero cookies, zero cloud telemetry.
 
 ---

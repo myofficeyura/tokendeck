@@ -9,6 +9,9 @@ import {
   getDashboard,
   getLocalPathsInfo,
   invalidateScanCache,
+  setDashboardChangeListener,
+  triggerFastRescan,
+  warmDashboardCache,
 } from './services/dashboard.js';
 import { updateProviderManual, updateSettings } from './store.js';
 
@@ -33,8 +36,38 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   app.disable('x-powered-by');
   app.use(express.json({ limit: '512kb' }));
 
+  const sseClients = new Set<express.Response>();
+  setDashboardChangeListener(() => {
+    for (const client of sseClients) {
+      try {
+        client.write('event: update\ndata: {}\n\n');
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  });
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, localOnly: true, version: '2.0.0', defaultDemo });
+    res.json({ ok: true, localOnly: true, version: '2.4.0', defaultDemo });
+  });
+
+  app.get('/api/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+    res.write(': connected\n\n');
+    sseClients.add(res);
+    req.on('close', () => {
+      sseClients.delete(res);
+    });
   });
 
   app.get('/api/dashboard', async (req, res) => {
@@ -52,7 +85,11 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   app.post('/api/rescan', async (req, res) => {
     try {
       const demo = req.body?.demo === true;
-      invalidateScanCache();
+      if (demo) {
+        invalidateScanCache();
+      } else {
+        triggerFastRescan();
+      }
       const data = await getDashboard({ demo, forceScan: true });
       res.json(data);
     } catch (err) {
@@ -121,12 +158,23 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     const clientDir = path.resolve(__dirname, '..', 'client');
     if (fs.existsSync(clientDir)) {
-      app.use(express.static(clientDir));
+      app.use(
+        express.static(clientDir, {
+          setHeaders: (res, filePath) => {
+            if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else if (filePath.endsWith('.html')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        }),
+      );
       app.get('*', (req, res) => {
         if (req.path.startsWith('/api/')) {
           res.status(404).json({ error: 'Not found' });
           return;
         }
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(clientDir, 'index.html'));
       });
     }
@@ -135,6 +183,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   return new Promise((resolve, reject) => {
     const server = app.listen(port, '127.0.0.1', () => {
       const url = `http://localhost:${port}`;
+      void warmDashboardCache();
       resolve({ server, port, url });
     });
     server.on('error', reject);

@@ -14,6 +14,7 @@ import { computeRoutingRecommendations } from '../../shared/routing.js';
 import { getActivePromo } from '../../shared/promos.js';
 import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
+import { isAgyRefreshing, onAgyUpdated, triggerAgyRefresh } from '../adapters/antigravity.js';
 import { buildDemoDashboard } from '../demo.js';
 import { loadState, STATE_FILE } from '../store.js';
 
@@ -401,6 +402,30 @@ function summarize(providers: ProviderView[]): DashboardSummary {
 
 let cachedScans: { ts: number; results: LocalAdapterScanResult[] } | null = null;
 const CACHE_TTL_MS = 10_000;
+let dashboardChangeListener: (() => void) | null = null;
+
+onAgyUpdated(() => {
+  cachedScans = null;
+  dashboardChangeListener?.();
+});
+
+export function setDashboardChangeListener(listener: () => void): void {
+  dashboardChangeListener = listener;
+}
+
+export async function warmDashboardCache(): Promise<void> {
+  triggerAgyRefresh(true);
+  try {
+    await scanAllAdapters(true);
+  } catch {
+    // Ignore pre-warm errors
+  }
+}
+
+export function triggerFastRescan(): void {
+  cachedScans = null;
+  triggerAgyRefresh(true);
+}
 
 export async function scanAllAdapters(force = false): Promise<LocalAdapterScanResult[]> {
   const nowMs = Date.now();
@@ -445,6 +470,7 @@ export async function getDashboard(options: {
   return {
     mode: 'live',
     generatedAt: new Date(nowMs).toISOString(),
+    refreshing: isAgyRefreshing(),
     providers,
     routing,
     summary,

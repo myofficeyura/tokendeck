@@ -15,6 +15,14 @@ import {
 } from '../../shared/pricing.js';
 import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import {
+  getDiskCacheEntry,
+  recordScannedFiles,
+  setDiskCacheEntry,
+  SIX_HOURS_MS,
+  type DiskCacheEntry,
+  type DiskDailyBucket,
+} from './diskCache.js';
+import {
   buildSortedDailyHistory,
   computeSparklineAndBurn,
   createEmptyDaily7d,
@@ -40,20 +48,74 @@ interface CachedClaudeFile {
   mtimeMs: number;
   size: number;
   turns: ParsedTurn[];
+  summary: DiskCacheEntry;
 }
 
 const fileCache = new Map<string, CachedClaudeFile>();
 
-function parseClaudeFile(file: string): ParsedTurn[] {
-  let st: fs.Stats;
-  try {
-    st = fs.statSync(file);
-  } catch {
-    return [];
+function buildClaudeDiskSummary(
+  mtimeMs: number,
+  size: number,
+  fallbackSession: string,
+  turns: ParsedTurn[],
+): DiskCacheEntry {
+  const tokensLifetime = emptyTokenBreakdown();
+  const daily: Record<string, DiskDailyBucket> = {};
+  const models: Record<string, number> = {};
+  const sessionsByDateSets = new Map<string, Set<string>>();
+  let firstTs: number | null = null;
+  let lastTs: number | null = null;
+
+  for (const turn of turns) {
+    if (firstTs === null || turn.ts < firstTs) firstTs = turn.ts;
+    if (lastTs === null || turn.ts > lastTs) lastTs = turn.ts;
+
+    addTokenBreakdown(tokensLifetime, turn);
+    models[turn.model] = (models[turn.model] ?? 0) + turn.total;
+
+    const dateKey = toLocalDateKey(turn.ts);
+    let bucket = daily[dateKey];
+    if (!bucket) {
+      bucket = { tokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      daily[dateKey] = bucket;
+    }
+    bucket.tokens += turn.total;
+    bucket.input += turn.input;
+    bucket.output += turn.output;
+    bucket.cacheRead += turn.cacheRead;
+    bucket.cacheWrite += turn.cacheWrite;
+
+    let set = sessionsByDateSets.get(dateKey);
+    if (!set) {
+      set = new Set<string>();
+      sessionsByDateSets.set(dateKey, set);
+    }
+    set.add(turn.sessionId);
   }
+
+  const sessionsByDate: Record<string, string[]> = {};
+  for (const [dateKey, set] of sessionsByDateSets.entries()) {
+    sessionsByDate[dateKey] = [...set];
+  }
+
+  return {
+    mtimeMs,
+    size,
+    provider: 'anthropic',
+    sessionId: fallbackSession,
+    firstTs,
+    lastTs,
+    tokensLifetime,
+    daily,
+    models,
+    sessionsByDate,
+  };
+}
+
+function parseClaudeFile(file: string, st: fs.Stats): CachedClaudeFile {
   const cached = fileCache.get(file);
   if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-    return cached.turns;
+    return cached;
   }
 
   const fallbackSession = path.basename(file, '.jsonl');
@@ -119,8 +181,10 @@ function parseClaudeFile(file: string): ParsedTurn[] {
   }
 
   const turns = [...dedupedByMsgId.values(), ...unkeyed];
-  fileCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, turns });
-  return turns;
+  const summary = buildClaudeDiskSummary(st.mtimeMs, st.size, fallbackSession, turns);
+  const entry: CachedClaudeFile = { mtimeMs: st.mtimeMs, size: st.size, turns, summary };
+  fileCache.set(file, entry);
+  return entry;
 }
 
 export class ClaudeAdapter implements ProviderAdapter {
@@ -140,6 +204,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     const dirExists = fs.existsSync(targetDir);
 
     const files = dirExists ? walkFilesByExt(targetDir, '.jsonl', 0, 5, 1500) : [];
+    recordScannedFiles(this.id, files);
 
     const daily7dMap = new Map(createEmptyDaily7d(ctx.nowMs).map((d) => [d.date, d]));
     const historyMap = new Map<string, DailyActivity>();
@@ -158,9 +223,90 @@ export class ClaudeAdapter implements ProviderAdapter {
     let lastActivityMs: number | null = null;
     const window5hStart = ctx.nowMs - FIVE_HOURS_MS;
     const window7dStart = ctx.nowMs - SEVEN_DAYS_MS;
+    const window7dStartKey = toLocalDateKey(window7dStart);
+    const oldFileCutoffMs = ctx.nowMs - SIX_HOURS_MS;
 
     for (const file of files) {
-      const turns = parseClaudeFile(file);
+      let st: fs.Stats;
+      try {
+        st = fs.statSync(file);
+      } catch {
+        continue;
+      }
+
+      if (st.mtimeMs < oldFileCutoffMs) {
+        let summary = getDiskCacheEntry(file, st.mtimeMs, st.size);
+        if (!summary) {
+          const parsed = parseClaudeFile(file, st);
+          summary = parsed.summary;
+          setDiskCacheEntry(file, summary);
+        }
+
+        if (summary.lastTs !== null && (lastActivityMs === null || summary.lastTs > lastActivityMs)) {
+          lastActivityMs = summary.lastTs;
+        }
+        addTokenBreakdown(tokensLifetime, summary.tokensLifetime);
+
+        let dominantModel = 'claude-sonnet';
+        let dominantTokens = -1;
+        for (const [model, count] of Object.entries(summary.models)) {
+          modelCounts.set(model, (modelCounts.get(model) ?? 0) + count);
+          if (count > dominantTokens) {
+            dominantModel = model;
+            dominantTokens = count;
+          }
+        }
+
+        for (const [dateKey, bucket] of Object.entries(summary.daily)) {
+          const breakdown = {
+            input: bucket.input,
+            output: bucket.output,
+            cacheRead: bucket.cacheRead,
+            cacheWrite: bucket.cacheWrite,
+            total: bucket.tokens,
+          };
+          const cost = estimateApiCostUsd(breakdown, dominantModel, this.id, ctx.pricing);
+
+          let histDay = historyMap.get(dateKey);
+          if (!histDay) {
+            histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+            historyMap.set(dateKey, histDay);
+          }
+          histDay.tokens += bucket.tokens;
+          histDay.apiValueUsd = Number((histDay.apiValueUsd + cost).toFixed(4));
+
+          const day7 = daily7dMap.get(dateKey);
+          if (day7) {
+            day7.tokens += bucket.tokens;
+            day7.apiValueUsd = Number((day7.apiValueUsd + cost).toFixed(4));
+          }
+
+          if (dateKey >= window7dStartKey) {
+            addTokenBreakdown(tokens7d, breakdown);
+            apiValue7dUsd += cost;
+          }
+        }
+
+        if (summary.sessionsByDate) {
+          for (const [dateKey, sids] of Object.entries(summary.sessionsByDate)) {
+            let set = dailySessionSets.get(dateKey);
+            if (!set) {
+              set = new Set<string>();
+              dailySessionSets.set(dateKey, set);
+            }
+            for (const sid of sids) {
+              set.add(sid);
+              allSessionsLifetime.add(sid);
+              if (dateKey >= window7dStartKey) {
+                allSessions7d.add(sid);
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      const { turns } = parseClaudeFile(file, st);
       for (const turn of turns) {
         const dateKey = toLocalDateKey(turn.ts);
         const cost = estimateApiCostUsd(
