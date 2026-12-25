@@ -9,6 +9,7 @@ import type {
 } from '../shared/types.js';
 import { DEFAULT_MODEL_PRICING, DEFAULT_MONTHLY_SUB_USD } from '../shared/pricing.js';
 import { DEFAULT_ROUTING_RULES } from '../shared/routing.js';
+import { DEFAULT_PROMOS } from '../shared/promos.js';
 
 export const DATA_DIR = path.join(os.homedir(), '.tokendeck');
 export const STATE_FILE = path.join(DATA_DIR, 'state.json');
@@ -25,6 +26,7 @@ export function createDefaultSettings(): AppSettings {
     monthlySubUsd: { ...DEFAULT_MONTHLY_SUB_USD },
     pricing: structuredClone(DEFAULT_MODEL_PRICING),
     routingRules: structuredClone(DEFAULT_ROUTING_RULES),
+    promos: structuredClone(DEFAULT_PROMOS),
   };
 }
 
@@ -75,6 +77,7 @@ function mergeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
       Array.isArray(raw.routingRules) && raw.routingRules.length > 0
         ? raw.routingRules
         : defaults.routingRules,
+    promos: Array.isArray(raw.promos) ? raw.promos : defaults.promos,
   };
 }
 

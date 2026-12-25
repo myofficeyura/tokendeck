@@ -1,6 +1,11 @@
 import { SlidersHorizontal } from 'lucide-react';
 import type { ProviderId, ProviderView, RoutingRecommendation } from '../../shared/types.js';
-import { formatCountdown, formatCurrency, statusColorClasses } from '../lib/format.js';
+import {
+  formatCountdown,
+  formatCurrency,
+  formatPromoEndsIn,
+  statusColorClasses,
+} from '../lib/format.js';
 
 interface SimpleDashboardProps {
   providers: ProviderView[];
@@ -60,6 +65,14 @@ export function SimpleDashboard({
                   <h2 className="text-base font-semibold tracking-tight text-zinc-50">
                     {p.name}
                   </h2>
+                  {p.activePromo && (
+                    <span
+                      title={`${p.activePromo.label} (${formatPromoEndsIn(p.activePromo.endsAt, nowMs)}). Auto-reverts to 1x.`}
+                      className="rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#6EE7B7]"
+                    >
+                      {p.activePromo.multiplier}x
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"

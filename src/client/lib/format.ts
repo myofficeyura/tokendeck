@@ -142,6 +142,25 @@ export function statusColorClasses(status: HealthStatus): {
   }
 }
 
+export function formatShortEndDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+export function formatPromoEndsIn(iso: string, nowMs: number): string {
+  const targetMs = Date.parse(iso);
+  if (!Number.isFinite(targetMs)) return '';
+  const diffMs = targetMs - nowMs;
+  const short = formatShortEndDate(iso);
+  if (diffMs <= 0) return `ended ${short}`;
+  const totalHours = Math.floor(diffMs / 3_600_000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days > 0) return `ends ${short} · ${days}d ${hours}h left`;
+  return `ends ${short} · ${hours}h left`;
+}
+
 export function isoToDatetimeLocalValue(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);

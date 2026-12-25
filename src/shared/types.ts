@@ -163,6 +163,23 @@ export interface RoutingRule {
   }>;
 }
 
+export interface PromoRule {
+  id: string;
+  providerId: ProviderId;
+  label: string;
+  multiplier: number;
+  startsAt: string;
+  endsAt: string;
+  enabled: boolean;
+}
+
+export interface ActivePromoView {
+  id: string;
+  label: string;
+  multiplier: number;
+  endsAt: string;
+}
+
 export interface AppSettings {
   detailedMode: boolean;
   displayMode: DisplayMode;
@@ -174,6 +191,7 @@ export interface AppSettings {
   monthlySubUsd: Record<ProviderId, number>;
   pricing: Record<string, ModelPricingRate>;
   routingRules: RoutingRule[];
+  promos: PromoRule[];
 }
 
 export interface ProviderView {
@@ -208,6 +226,7 @@ export interface ProviderView {
   daily7d: DailyActivity[];
   displayModeOverride: DisplayMode | null;
   manualUpdatedAt: string | null;
+  activePromo: ActivePromoView | null;
   note: string | null;
 }
 

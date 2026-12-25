@@ -4,10 +4,13 @@ import type {
   AppSettings,
   LocalPathInfo,
   ModelPricingRate,
+  PromoRule,
   ProviderId,
   RoutingRule,
 } from '../../shared/types.js';
+import { isPromoExpired } from '../../shared/promos.js';
 import { fetchLocalPaths } from '../lib/api.js';
+import { isoToDatetimeLocalValue } from '../lib/format.js';
 
 export type SettingsTab = 'routing' | 'paths' | 'pricing';
 
@@ -47,6 +50,7 @@ export function SettingsDrawer({
     settings.customPaths,
   );
   const [pricing, setPricing] = useState<Record<string, ModelPricingRate>>(settings.pricing);
+  const [promos, setPromos] = useState<PromoRule[]>(settings.promos);
   const [threshold, setThreshold] = useState(String(settings.warningThresholdPercent));
   const [githubHandle, setGithubHandle] = useState(settings.githubHandle);
   const [pathsInfo, setPathsInfo] = useState<LocalPathInfo[]>([]);
@@ -58,6 +62,7 @@ export function SettingsDrawer({
     setRoutingRules(structuredClone(settings.routingRules));
     setCustomPaths({ ...settings.customPaths });
     setPricing(structuredClone(settings.pricing));
+    setPromos(structuredClone(settings.promos));
     setThreshold(String(settings.warningThresholdPercent));
     setGithubHandle(settings.githubHandle);
     fetchLocalPaths()
@@ -74,6 +79,7 @@ export function SettingsDrawer({
         routingRules,
         customPaths,
         pricing,
+        promos,
         warningThresholdPercent: Math.min(99, Math.max(50, Number(threshold) || 85)),
         githubHandle: githubHandle.trim().replace(/^@/, '') || 'myofficeyura',
       });
@@ -334,6 +340,131 @@ export function SettingsDrawer({
                   <p className="mt-2 font-mono text-[10px] text-zinc-500">
                     Footer: github.com/{githubHandle.replace(/^@/, '') || 'myofficeyura'}/tokendeck
                   </p>
+                </div>
+              </div>
+
+              {/* Active Usage Promos (Date-Tracked) */}
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-zinc-200">
+                    Active Usage Promos (Date-Tracked)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPromos((prev) => [
+                        ...prev,
+                        {
+                          id: `promo-${Date.now()}`,
+                          providerId: 'openai',
+                          label: 'Custom 2x Promo',
+                          multiplier: 2,
+                          startsAt: new Date().toISOString(),
+                          endsAt: new Date(Date.now() + 7 * 86400_000).toISOString(),
+                          enabled: true,
+                        },
+                      ])
+                    }
+                    className="rounded-md border border-white/10 bg-[#18181B] px-2 py-1 text-[10.5px] font-medium text-zinc-200 hover:bg-white/[0.08]"
+                  >
+                    + Add promo
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Bars automatically scale while a promo is active and revert to 1x the instant it expires.
+                </p>
+                <div className="mt-2 space-y-2">
+                  {promos.map((promo, idx) => {
+                    const expired = isPromoExpired(promo);
+                    return (
+                      <div
+                        key={promo.id}
+                        className="rounded-lg border border-white/8 bg-[#111114] p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-xs font-medium text-zinc-100">
+                            <input
+                              type="checkbox"
+                              checked={promo.enabled}
+                              onChange={(e) =>
+                                setPromos((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx ? { ...p, enabled: e.target.checked } : p,
+                                  ),
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-[#34D399]"
+                            />
+                            <span>{promo.label}</span>
+                          </label>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                              expired
+                                ? 'bg-zinc-800 text-zinc-400'
+                                : promo.enabled
+                                  ? 'bg-[#34D399]/10 text-[#6EE7B7]'
+                                  : 'bg-zinc-800 text-zinc-400'
+                            }`}
+                          >
+                            {expired ? 'Expired · 1x' : promo.enabled ? 'Active' : 'Paused'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <select
+                            value={promo.providerId}
+                            onChange={(e) =>
+                              setPromos((prev) =>
+                                prev.map((p, i) =>
+                                  i === idx
+                                    ? { ...p, providerId: e.target.value as ProviderId }
+                                    : p,
+                                ),
+                              )
+                            }
+                            className="rounded border border-white/10 bg-[#09090B] px-2 py-1 text-[11px] text-zinc-100 outline-none"
+                          >
+                            <option value="anthropic">Claude</option>
+                            <option value="openai">OpenAI</option>
+                            <option value="antigravity">Antigravity</option>
+                            <option value="gemini">Gemini</option>
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10}
+                            step="0.5"
+                            value={promo.multiplier}
+                            onChange={(e) =>
+                              setPromos((prev) =>
+                                prev.map((p, i) =>
+                                  i === idx
+                                    ? { ...p, multiplier: Math.max(1, Number(e.target.value) || 1) }
+                                    : p,
+                                ),
+                              )
+                            }
+                            aria-label="Promo multiplier"
+                            className="rounded border border-white/10 bg-[#09090B] px-2 py-1 font-mono text-[11px] text-zinc-100 outline-none"
+                          />
+                          <input
+                            type="datetime-local"
+                            value={isoToDatetimeLocalValue(promo.endsAt)}
+                            onChange={(e) => {
+                              const d = new Date(e.target.value);
+                              if (Number.isNaN(d.getTime())) return;
+                              setPromos((prev) =>
+                                prev.map((p, i) =>
+                                  i === idx ? { ...p, endsAt: d.toISOString() } : p,
+                                ),
+                              );
+                            }}
+                            aria-label="Promo end date"
+                            className="rounded border border-white/10 bg-[#09090B] px-1.5 py-1 font-mono text-[10px] text-zinc-100 outline-none"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

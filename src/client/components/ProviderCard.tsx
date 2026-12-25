@@ -3,7 +3,9 @@ import type { DisplayMode, ProviderView } from '../../shared/types.js';
 import {
   formatCountdown,
   formatCurrency,
+  formatPromoEndsIn,
   formatQuotaMetric,
+  formatShortEndDate,
   formatTokens,
   statusColorClasses,
 } from '../lib/format.js';
@@ -56,6 +58,14 @@ export function ProviderCard({
             {provider.planLabel && (
               <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300">
                 {provider.planLabel}
+              </span>
+            )}
+            {provider.activePromo && (
+              <span
+                title={`${provider.activePromo.label}: usage counts as 1/${provider.activePromo.multiplier}x toward limits (${formatPromoEndsIn(provider.activePromo.endsAt, nowMs)}). Reverts to 1x automatically.`}
+                className="rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#6EE7B7]"
+              >
+                {provider.activePromo.multiplier}x · ends {formatShortEndDate(provider.activePromo.endsAt)}
               </span>
             )}
             <span

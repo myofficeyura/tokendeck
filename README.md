@@ -85,6 +85,7 @@ Zero private APIs. Zero background browser scraping. All paths are resolved dyna
 
 - **Simple / Detailed Toggle** — Defaults to **Detailed** with full analytics; flip one top-bar switch off for **Simple Mode** (calm, numbers-only cards, slim bars, reset timers, and a 1-line "Use now" strip).
 - **Zero-Config Start** — Run one command and all 4 cards come alive immediately: Codex auto-syncs exact local `rate_limits`, Claude and Antigravity auto-estimate from your local logs/activity, and standalone Gemini starts ready.
+- **Date-Aware Promo Multipliers** — Tracks time-limited usage boosts (including Claude's **Holiday 2x Promo** through Jan 3, 2027 4:00 PM PT), scaling bars automatically while active and reverting to normal `1x` the instant the promo expires. Toggle or add promos anytime in Settings.
 - **2-Second Smart Paste & 1-Tap Calibrate** — No tedious forms. Paste raw text from `/usage` or your plan page to auto-extract `%`, reset timer, weekly cap, and credits — or click `0%` / `50%` / `85%` / `100%` in one tap.
 - **Unified Pool & Quota View** — Shared vs. Independent tags, Antigravity dual sub-bars, 5-hour rolling countdowns, weekly cap bars, amber/crimson `Using Credits` overflow alert, and API-equivalent savings badge.
 - **Display Mode Switcher** — Global toggle (`Both`, `%`, `$`, `Slim`) plus per-provider overrides.

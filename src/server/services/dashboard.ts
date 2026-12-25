@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types.js';
 import { DEFAULT_FIVE_HOUR_QUOTA_USD } from '../../shared/pricing.js';
 import { computeRoutingRecommendations } from '../../shared/routing.js';
+import { getActivePromo } from '../../shared/promos.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
 import { buildDemoDashboard } from '../demo.js';
 import { loadState, STATE_FILE } from '../store.js';
@@ -98,7 +99,7 @@ function normalizeResetIso(resetsAt: string | null | undefined, nowMs: number): 
   return { resetsAt: new Date(ms).toISOString(), expired: false };
 }
 
-function mergeProvider(
+export function mergeProvider(
   scan: LocalAdapterScanResult,
   state: PersistedState,
   nowMs: number,
@@ -122,24 +123,44 @@ function mergeProvider(
           : 1
       : 1;
 
+  // Active date-aware usage promotion (e.g. Claude Holiday 2x Promo through Jan 3, 2027 PT)
+  const activePromo = getActivePromo(scan.providerId, state.settings.promos, nowMs);
+  const promoMultiplier = activePromo?.multiplier ?? 1;
+
   // Determine whether manual sync overrides local data (newer timestamp or missing exact quota)
   const manualUpdatedMs = manual.updatedAt ? Date.parse(manual.updatedAt) : -1;
   const hasManualFiveHour = typeof manual.fiveHourUsedPercent === 'number';
   const hasManualWeekly = typeof manual.weeklyUsedPercent === 'number';
 
-  const scaledEstFiveHourPct =
-    scan.estimatedFiveHour?.usedPercent !== undefined && scan.estimatedFiveHour.usedPercent !== null
-      ? scan.estimatedFiveHour.usedPercent === 0
-        ? 0
-        : Math.min(100, Math.max(1, Math.round(scan.estimatedFiveHour.usedPercent / estScale)))
-      : null;
+  // Compute auto-estimated % directly from raw API spend against (base budget * planScale * promoMultiplier)
+  // BEFORE clamping to 100%, so a 2x promo fills the bar at exact half speed and reverts to 1x after expiry.
+  const baseFiveHourBudget =
+    scan.estimatedFiveHour?.estimatedQuotaUsd ?? DEFAULT_FIVE_HOUR_QUOTA_USD[scan.providerId];
+  const baseWeeklyBudget = scan.estimatedWeekly?.estimatedQuotaUsd ?? baseFiveHourBudget * 10;
 
-  const scaledEstWeeklyPct =
-    scan.estimatedWeekly?.usedPercent !== undefined && scan.estimatedWeekly.usedPercent !== null
-      ? scan.estimatedWeekly.usedPercent === 0
-        ? 0
-        : Math.min(100, Math.max(1, Math.round(scan.estimatedWeekly.usedPercent / estScale)))
-      : null;
+  const scaledEstFiveHourPct = scan.estimatedFiveHour
+    ? scan.tokens5h.total === 0
+      ? 0
+      : Math.min(
+          100,
+          Math.max(
+            1,
+            Math.round((scan.apiValue5hUsd / (baseFiveHourBudget * estScale * promoMultiplier)) * 100),
+          ),
+        )
+    : null;
+
+  const scaledEstWeeklyPct = scan.estimatedWeekly
+    ? scan.tokens7d.total === 0
+      ? 0
+      : Math.min(
+          100,
+          Math.max(
+            1,
+            Math.round((scan.apiValue7dUsd / (baseWeeklyBudget * estScale * promoMultiplier)) * 100),
+          ),
+        )
+    : null;
 
   const useManualFiveHour =
     hasManualFiveHour &&
@@ -290,7 +311,7 @@ function mergeProvider(
       estimatedQuotaUsd:
         typeof manual.fiveHourQuotaUsd === 'number'
           ? manual.fiveHourQuotaUsd
-          : DEFAULT_FIVE_HOUR_QUOTA_USD[scan.providerId],
+          : Number((DEFAULT_FIVE_HOUR_QUOTA_USD[scan.providerId] * promoMultiplier).toFixed(2)),
       windowMinutes: scan.exactFiveHour?.windowMinutes ?? 300,
     },
     weekly: {
@@ -323,7 +344,10 @@ function mergeProvider(
     daily7d: scan.daily7d,
     displayModeOverride: manual.displayModeOverride ?? null,
     manualUpdatedAt: manual.updatedAt ?? null,
-    note: scan.note,
+    activePromo,
+    note: activePromo
+      ? `${activePromo.label} active (${activePromo.multiplier}x limit · auto-reverts to 1x after ${new Date(activePromo.endsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}).${scan.note ? ` ${scan.note}` : ''}`
+      : scan.note,
   };
 }
 

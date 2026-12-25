@@ -6,6 +6,7 @@ import type {
   ProviderView,
 } from '../shared/types.js';
 import { computeRoutingRecommendations } from '../shared/routing.js';
+import { getActivePromo } from '../shared/promos.js';
 import { toLocalDateKey } from './adapters/utils.js';
 import { STATE_FILE } from './store.js';
 
@@ -159,6 +160,7 @@ export function buildDemoDashboard(settings: AppSettings, nowMs = Date.now()): D
       ]),
       displayModeOverride: null,
       manualUpdatedAt: new Date(nowMs - 8 * 60_000).toISOString(),
+      activePromo: getActivePromo('anthropic', settings.promos, nowMs),
       note: 'Demo showcase: shared pool exhausted, paid credit fallback active.',
     },
     {
@@ -227,6 +229,7 @@ export function buildDemoDashboard(settings: AppSettings, nowMs = Date.now()): D
       ]),
       displayModeOverride: null,
       manualUpdatedAt: null,
+      activePromo: getActivePromo('openai', settings.promos, nowMs),
       note: 'Demo showcase: auto-synced rate limits & reset timer from Codex logs.',
     },
     {
@@ -314,6 +317,7 @@ export function buildDemoDashboard(settings: AppSettings, nowMs = Date.now()): D
       ]),
       displayModeOverride: null,
       manualUpdatedAt: new Date(nowMs - 19 * 60_000).toISOString(),
+      activePromo: getActivePromo('antigravity', settings.promos, nowMs),
       note: 'Demo showcase: two independent sub-quotas separate from Gemini App.',
     },
     {
@@ -370,6 +374,7 @@ export function buildDemoDashboard(settings: AppSettings, nowMs = Date.now()): D
       ]),
       displayModeOverride: null,
       manualUpdatedAt: new Date(nowMs - 45 * 60_000).toISOString(),
+      activePromo: getActivePromo('gemini', settings.promos, nowMs),
       note: 'Demo showcase: untouched pool ready for research & long context.',
     },
   ];
