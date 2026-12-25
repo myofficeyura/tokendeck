@@ -190,6 +190,34 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
 
     const detected = dirExists && (files.length > 0 || allTurns.length > 0);
+    const estimatedWindowResetsAt =
+      oldestIn5hMs !== null ? new Date(oldestIn5hMs + FIVE_HOURS_MS).toISOString() : null;
+
+    // Zero-config baseline estimation against Pro API-equivalent budgets ($18/5h, $180/wk).
+    // Scaled automatically for Max plans in dashboard.ts when configured.
+    const estimatedFiveHour = detected
+      ? {
+          usedPercent:
+            tokens5h.total === 0
+              ? 0
+              : Math.min(100, Math.max(1, Math.round((apiValue5hUsd / 18) * 100))),
+          resetsAt: tokens5h.total === 0 ? null : estimatedWindowResetsAt,
+          estimatedQuotaUsd: 18,
+          windowMinutes: 300,
+        }
+      : null;
+
+    const estimatedWeekly = detected
+      ? {
+          usedPercent:
+            tokens7d.total === 0
+              ? 0
+              : Math.min(100, Math.max(1, Math.round((apiValue7dUsd / 180) * 100))),
+          resetsAt: null,
+          estimatedQuotaUsd: 180,
+          windowMinutes: 10080,
+        }
+      : null;
 
     return {
       providerId: this.id,
@@ -207,16 +235,18 @@ export class ClaudeAdapter implements ProviderAdapter {
       apiValue7dUsd: Number(apiValue7dUsd.toFixed(2)),
       sparkline5h,
       burnRateTokensPerHour,
-      estimatedWindowResetsAt:
-        oldestIn5hMs !== null ? new Date(oldestIn5hMs + FIVE_HOURS_MS).toISOString() : null,
+      estimatedWindowResetsAt,
       exactFiveHour: null,
       exactWeekly: null,
       exactCredits: null,
       exactSubQuotas: null,
+      estimatedFiveHour,
+      estimatedWeekly,
+      estimatedSubQuotas: null,
       daily7d: [...dailyMap.values()],
       topModel,
       note: detected
-        ? 'Tokens & API value read from local Claude Code JSONL logs. Sync exact % & credits manually.'
+        ? 'Auto-estimated from local Claude Code JSONL logs. Paste /usage anytime to calibrate exact %.'
         : 'No local Claude Code logs found at ~/.claude/projects.',
     };
   }

@@ -47,6 +47,8 @@ export class AntigravityAdapter implements ProviderAdapter {
 
     let itemsScanned = 0;
     let sessionCount7d = 0;
+    let sessions5h = 0;
+    let oldest5hMs: number | null = null;
     let lastActivityMs: number | null = null;
 
     // Inspect local Antigravity conversation & brain activity by mtime (read-only metadata)
@@ -75,6 +77,10 @@ export class AntigravityAdapter implements ProviderAdapter {
             if (st.mtimeMs >= window5hStart && st.mtimeMs <= ctx.nowMs + 60_000) {
               const idx = Math.min(9, Math.floor((st.mtimeMs - window5hStart) / bucketMs));
               sparkline5h[idx] += 1;
+              sessions5h += 1;
+              if (oldest5hMs === null || st.mtimeMs < oldest5hMs) {
+                oldest5hMs = st.mtimeMs;
+              }
             }
             if (lastActivityMs === null || st.mtimeMs > lastActivityMs) {
               lastActivityMs = st.mtimeMs;
@@ -132,6 +138,36 @@ export class AntigravityAdapter implements ProviderAdapter {
 
     const hasSnapshot = snapshot !== null;
     const detected = dirExists || hasSnapshot;
+    const estResetIso = oldest5hMs !== null ? new Date(oldest5hMs + FIVE_HOURS_MS).toISOString() : null;
+
+    const estimatedSubQuotas =
+      !hasSnapshot && dirExists
+        ? [
+            {
+              id: 'gemini',
+              label: 'Gemini Models',
+              usedPercent: sessions5h === 0 ? 0 : Math.min(95, Math.round((sessions5h / 8) * 100)),
+              resetsAt: sessions5h === 0 ? null : estResetIso,
+            },
+            {
+              id: 'claude_gpt',
+              label: 'Claude / GPT Models',
+              usedPercent: sessions5h === 0 ? 0 : Math.min(95, Math.round((sessions5h / 12) * 100)),
+              resetsAt: sessions5h === 0 ? null : estResetIso,
+            },
+          ]
+        : null;
+
+    const estimatedWeekly =
+      !hasSnapshot && dirExists
+        ? {
+            usedPercent:
+              sessionCount7d === 0 ? 0 : Math.min(100, Math.round((sessionCount7d / 50) * 100)),
+            resetsAt: null,
+            estimatedQuotaUsd: 20,
+            windowMinutes: 10080,
+          }
+        : null;
 
     return {
       providerId: this.id,
@@ -149,7 +185,7 @@ export class AntigravityAdapter implements ProviderAdapter {
       apiValue7dUsd: 0,
       sparkline5h,
       burnRateTokensPerHour: 0,
-      estimatedWindowResetsAt: null,
+      estimatedWindowResetsAt: estResetIso,
       exactFiveHour: null,
       exactWeekly:
         typeof snapshot?.weeklyUsedPercent === 'number'
@@ -165,13 +201,16 @@ export class AntigravityAdapter implements ProviderAdapter {
           ? { balanceUsd: snapshot.creditsUsd, hasCredits: snapshot.creditsUsd > 0 }
           : null,
       exactSubQuotas,
+      estimatedFiveHour: null,
+      estimatedWeekly,
+      estimatedSubQuotas,
       daily7d: [...dailyMap.values()],
       topModel: null,
       note: hasSnapshot
         ? 'Loaded dual sub-quotas from local Antigravity quota snapshot.'
         : dirExists
-          ? 'Session activity read from ~/.gemini/antigravity. Sync sub-quota % manually (separate from Gemini App).'
-          : 'No local ~/.gemini/antigravity folder found. Use Manual Sync or set a custom path.',
+          ? 'Auto-estimated from ~/.gemini/antigravity session activity. Paste exact % anytime to calibrate.'
+          : 'No local ~/.gemini/antigravity folder found. Paste or tap to calibrate.',
     };
   }
 }

@@ -19,6 +19,7 @@ import { SummaryStrip } from './components/SummaryStrip.tsx';
 import { RoutingBar } from './components/RoutingBar.tsx';
 import { ProviderCard } from './components/ProviderCard.tsx';
 import { UsageHeatmap } from './components/UsageHeatmap.tsx';
+import { SimpleDashboard } from './components/SimpleDashboard.tsx';
 import { ManualSyncDrawer } from './components/ManualSyncDrawer.tsx';
 import { SettingsDrawer, type SettingsTab } from './components/SettingsDrawer.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
@@ -163,6 +164,24 @@ export default function App() {
     handleSaveSettings({ displayMode: mode });
   };
 
+  const handleToggleDetailed = () => {
+    if (!data) return;
+    handleSaveSettings({ detailedMode: !data.settings.detailedMode });
+  };
+
+  const handleQuickPercent = async (providerId: ProviderId, usedPercent: number) => {
+    const resetsAt =
+      usedPercent === 0 ? null : new Date(Date.now() + 3 * 3600_000).toISOString();
+    const result = await saveManualSync(providerId, {
+      fiveHourUsedPercent: usedPercent,
+      fiveHourResetsAt: resetsAt,
+      ...(usedPercent < 100 ? { usingCreditsOverride: false } : {}),
+    });
+    if (demoMode) setDemoMode(false);
+    setData(result.dashboard);
+    pushToast('Updated', `${providerId} set to ${usedPercent}% used.`, 'healthy');
+  };
+
   const handleTogglePrivacy = () => {
     if (!data) return;
     handleSaveSettings({ privacyShield: !data.settings.privacyShield });
@@ -272,10 +291,12 @@ export default function App() {
     <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
       <Header
         mode={data.mode}
+        detailedMode={data.settings.detailedMode}
         displayMode={data.settings.displayMode}
         privacyShield={data.settings.privacyShield}
         alertsEnabled={data.settings.alertsEnabled}
         isScanning={isScanning}
+        onToggleDetailed={handleToggleDetailed}
         onDisplayModeChange={handleDisplayMode}
         onToggleDemo={toggleDemo}
         onTogglePrivacy={handleTogglePrivacy}
@@ -287,53 +308,66 @@ export default function App() {
       />
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
-        {/* Top Summary Strip */}
-        <SummaryStrip summary={data.summary} privacyShield={data.settings.privacyShield} />
+        {data.settings.detailedMode ? (
+          <>
+            {/* Top Summary Strip */}
+            <SummaryStrip summary={data.summary} privacyShield={data.settings.privacyShield} />
 
-        {/* Smart Tool Routing */}
-        <RoutingBar
-          routing={data.routing}
-          nowMs={nowMs}
-          onEditRules={() => openSettings('routing')}
-        />
+            {/* Smart Tool Routing */}
+            <RoutingBar
+              routing={data.routing}
+              nowMs={nowMs}
+              onEditRules={() => openSettings('routing')}
+            />
 
-        {/* 2x2 Unified Provider Cards */}
-        <section aria-label="AI provider quota pools">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Quota Pools
-            </h2>
-            <span className="font-mono text-[10.5px] text-zinc-500">
-              {data.mode === 'demo'
-                ? 'Showcase data · toggle Demo off for live local scan'
-                : 'Shared & Independent pools · auto-refreshes every 30s'}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {data.providers.map((provider) => (
-              <ProviderCard
-                key={provider.id}
-                provider={provider}
-                globalDisplayMode={data.settings.displayMode}
-                privacyShield={data.settings.privacyShield}
-                isDemo={data.mode === 'demo'}
-                nowMs={nowMs}
-                onSync={(target) => setSyncTarget(target)}
-              />
-            ))}
-          </div>
-        </section>
+            {/* 2x2 Unified Provider Cards */}
+            <section aria-label="AI provider quota pools">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Quota Pools
+                </h2>
+                <span className="font-mono text-[10.5px] text-zinc-500">
+                  {data.mode === 'demo'
+                    ? 'Showcase data · toggle Demo off for live local scan'
+                    : 'Shared & Independent pools · auto-refreshes every 30s'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {data.providers.map((provider) => (
+                  <ProviderCard
+                    key={provider.id}
+                    provider={provider}
+                    globalDisplayMode={data.settings.displayMode}
+                    privacyShield={data.settings.privacyShield}
+                    isDemo={data.mode === 'demo'}
+                    nowMs={nowMs}
+                    onSync={(target) => setSyncTarget(target)}
+                  />
+                ))}
+              </div>
+            </section>
 
-        {/* 7-Day Activity Heatmap */}
-        <UsageHeatmap providers={data.providers} privacyShield={data.settings.privacyShield} />
+            {/* 7-Day Activity Heatmap */}
+            <UsageHeatmap providers={data.providers} privacyShield={data.settings.privacyShield} />
 
-        {/* Minimal Footer */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/6 pt-4 pb-6 font-mono text-[11px] text-zinc-500">
-          <span>100% local-first · zero telemetry · bound to 127.0.0.1</span>
-          <span className={data.settings.privacyShield ? 'privacy-blur' : 'privacy-clear'}>
-            state: {data.dataFilePath}
-          </span>
-        </footer>
+            {/* Minimal Footer */}
+            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/6 pt-4 pb-6 font-mono text-[11px] text-zinc-500">
+              <span>100% local-first · zero telemetry · bound to 127.0.0.1</span>
+              <span className={data.settings.privacyShield ? 'privacy-blur' : 'privacy-clear'}>
+                state: {data.dataFilePath}
+              </span>
+            </footer>
+          </>
+        ) : (
+          <SimpleDashboard
+            providers={data.providers}
+            routing={data.routing}
+            privacyShield={data.settings.privacyShield}
+            nowMs={nowMs}
+            onSync={(target) => setSyncTarget(target)}
+            onQuickPercent={handleQuickPercent}
+          />
+        )}
       </main>
 
       {/* Drawers & Modals */}
@@ -364,9 +398,11 @@ export default function App() {
         open={paletteOpen}
         providers={data.providers}
         mode={data.mode}
+        detailedMode={data.settings.detailedMode}
         privacyShield={data.settings.privacyShield}
         onClose={() => setPaletteOpen(false)}
         onSyncProvider={(p) => setSyncTarget(p)}
+        onToggleDetailed={handleToggleDetailed}
         onToggleDemo={toggleDemo}
         onTogglePrivacy={handleTogglePrivacy}
         onDisplayMode={handleDisplayMode}

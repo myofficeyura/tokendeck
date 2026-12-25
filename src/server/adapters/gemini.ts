@@ -89,6 +89,9 @@ export class GeminiAdapter implements ProviderAdapter {
           ? { balanceUsd: snapshot.creditsUsd, hasCredits: snapshot.creditsUsd > 0 }
           : null,
       exactSubQuotas: null,
+      estimatedFiveHour: null,
+      estimatedWeekly: null,
+      estimatedSubQuotas: null,
       daily7d: createEmptyDaily7d(ctx.nowMs),
       topModel: null,
       note: snapshot

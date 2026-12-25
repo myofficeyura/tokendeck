@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, ExternalLink, Sparkles, X } from 'lucide-react';
 import type {
   DisplayMode,
   ProviderId,
   ProviderManualState,
   ProviderView,
 } from '../../shared/types.js';
+import { parseSmartPaste } from '../../shared/smartPaste.js';
 import { isoToDatetimeLocalValue } from '../lib/format.js';
 
 interface ManualSyncDrawerProps {
@@ -19,12 +20,21 @@ interface ManualSyncDrawerProps {
   ) => Promise<void>;
 }
 
+const USAGE_URLS: Partial<Record<ProviderId, { label: string; url: string }>> = {
+  anthropic: { label: 'Open Claude Usage', url: 'https://claude.ai/settings/usage' },
+  openai: { label: 'Open Codex Usage', url: 'https://chatgpt.com/codex/settings/usage' },
+  gemini: { label: 'Open Gemini', url: 'https://gemini.google.com' },
+};
+
 export function ManualSyncDrawer({
   provider,
   customPath,
   onClose,
   onSave,
 }: ManualSyncDrawerProps) {
+  const [pasteText, setPasteText] = useState('');
+  const [showManual, setShowManual] = useState(false);
+
   const [fiveHourPct, setFiveHourPct] = useState('');
   const [fiveHourReset, setFiveHourReset] = useState('');
   const [weeklyPct, setWeeklyPct] = useState('');
@@ -42,6 +52,8 @@ export function ManualSyncDrawer({
 
   useEffect(() => {
     if (!provider) return;
+    setPasteText('');
+    setShowManual(false);
     setFiveHourPct(provider.fiveHour.usedPercent !== null ? String(provider.fiveHour.usedPercent) : '');
     setFiveHourReset(isoToDatetimeLocalValue(provider.fiveHour.resetsAt));
     setWeeklyPct(provider.weekly.usedPercent !== null ? String(provider.weekly.usedPercent) : '');
@@ -62,7 +74,14 @@ export function ManualSyncDrawer({
     }
   }, [provider, customPath]);
 
+  const parsed = useMemo(() => {
+    if (!provider || !pasteText.trim()) return { patch: {}, summary: [] as string[] };
+    return parseSmartPaste(pasteText, provider.id);
+  }, [pasteText, provider]);
+
   if (!provider) return null;
+
+  const usageLink = USAGE_URLS[provider.id];
 
   const parseNum = (v: string): number | null => {
     const trimmed = v.trim();
@@ -77,12 +96,39 @@ export function ManualSyncDrawer({
     return Number.isNaN(d.getTime()) ? null : d.toISOString();
   };
 
-  const applyPreset = (pct: number, resetHours: number | null) => {
-    setFiveHourPct(String(pct));
-    if (resetHours !== null) {
-      setFiveHourReset(isoToDatetimeLocalValue(new Date(Date.now() + resetHours * 3600_000).toISOString()));
-    } else {
-      setFiveHourReset('');
+  const handleInstantPreset = async (pct: number, resetHours: number | null) => {
+    setSaving(true);
+    try {
+      const resetsAt =
+        resetHours !== null ? new Date(Date.now() + resetHours * 3600_000).toISOString() : null;
+      const patch: ProviderManualState =
+        provider.id === 'antigravity'
+          ? {
+              subQuotas: {
+                gemini: { usedPercent: pct, resetsAt },
+                claude_gpt: { usedPercent: pct, resetsAt },
+              },
+            }
+          : {
+              fiveHourUsedPercent: pct,
+              fiveHourResetsAt: resetsAt,
+              ...(pct < 100 ? { usingCreditsOverride: false } : {}),
+            };
+      await onSave(provider.id, patch, pathInput.trim() || null);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleApplyPaste = async () => {
+    if (parsed.summary.length === 0) return;
+    setSaving(true);
+    try {
+      await onSave(provider.id, parsed.patch, pathInput.trim() || null);
+      onClose();
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -134,9 +180,9 @@ export function ManualSyncDrawer({
       >
         <div className="flex items-center justify-between border-b border-white/8 px-5 py-4">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Sync {provider.name}</h2>
+            <h2 className="text-sm font-semibold text-zinc-100">Calibrate {provider.name}</h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              {provider.poolTag} · {provider.subtitle}
+              {provider.syncLabel} · {provider.poolTag}
             </p>
           </div>
           <button
@@ -149,239 +195,312 @@ export function ManualSyncDrawer({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-          {/* Quick Presets */}
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {/* 1. Smart Paste (Zero-Typing Calibration) */}
+          <div className="rounded-xl border border-white/10 bg-[#111114] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-[#34D399]" />
+                <span className="text-xs font-semibold text-zinc-100">Smart Paste</span>
+              </div>
+              {usageLink && (
+                <a
+                  href={usageLink.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-[10.5px] text-zinc-400 hover:text-zinc-100"
+                >
+                  <span>{usageLink.label}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+
+            <textarea
+              rows={3}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder={
+                provider.id === 'antigravity'
+                  ? 'Paste lines like: "Gemini 88% resets in 1h 12m" and "Claude 41%"'
+                  : 'Copy & paste anything from /usage or your plan page (e.g. "64% used · resets in 2h 14m · weekly 42% · $14.20 credits")'
+              }
+              className="w-full resize-none rounded-lg border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-500"
+            />
+
+            {parsed.summary.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {parsed.summary.map((item) => (
+                    <span
+                      key={item}
+                      className="rounded-md border border-[#34D399]/25 bg-[#34D399]/10 px-2 py-0.5 font-mono text-[10.5px] text-[#6EE7B7]"
+                    >
+                      {item}
+                    </span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleApplyPaste}
+                  className="w-full rounded-lg bg-zinc-100 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-60"
+                >
+                  {saving ? 'Saving…' : 'Apply & Save'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 2. 1-Tap Instant Status (saves immediately) */}
           <div>
-            <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              1-Click Presets
-            </label>
-            <div className="mt-2 grid grid-cols-4 gap-1.5">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              1-Tap Instant Status
+            </p>
+            <div className="mt-2 grid grid-cols-4 gap-2">
               <button
                 type="button"
-                onClick={() => applyPreset(0, null)}
-                className="rounded-md border border-white/10 bg-[#18181B] px-2 py-1.5 font-mono text-[11px] text-[#6EE7B7] hover:bg-white/[0.08]"
+                disabled={saving}
+                onClick={() => handleInstantPreset(0, null)}
+                className="rounded-lg border border-white/10 bg-[#18181B] px-2 py-2.5 font-mono text-[11px] font-medium text-[#6EE7B7] transition-colors hover:bg-white/[0.08] disabled:opacity-60"
               >
                 0% Ready
               </button>
               <button
                 type="button"
-                onClick={() => applyPreset(50, 3)}
-                className="rounded-md border border-white/10 bg-[#18181B] px-2 py-1.5 font-mono text-[11px] text-zinc-200 hover:bg-white/[0.08]"
+                disabled={saving}
+                onClick={() => handleInstantPreset(50, 3)}
+                className="rounded-lg border border-white/10 bg-[#18181B] px-2 py-2.5 font-mono text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:opacity-60"
               >
-                50% Used
+                50%
               </button>
               <button
                 type="button"
-                onClick={() => applyPreset(85, 2)}
-                className="rounded-md border border-[#FBBF24]/25 bg-[#FBBF24]/10 px-2 py-1.5 font-mono text-[11px] text-[#FDE68A] hover:bg-[#FBBF24]/20"
+                disabled={saving}
+                onClick={() => handleInstantPreset(85, 2)}
+                className="rounded-lg border border-[#FBBF24]/25 bg-[#FBBF24]/10 px-2 py-2.5 font-mono text-[11px] font-medium text-[#FDE68A] transition-colors hover:bg-[#FBBF24]/20 disabled:opacity-60"
               >
                 85% Warn
               </button>
               <button
                 type="button"
-                onClick={() => applyPreset(100, 2)}
-                className="rounded-md border border-[#F87171]/25 bg-[#F87171]/10 px-2 py-1.5 font-mono text-[11px] text-[#FCA5A5] hover:bg-[#F87171]/20"
+                disabled={saving}
+                onClick={() => handleInstantPreset(100, 2)}
+                className="rounded-lg border border-[#F87171]/25 bg-[#F87171]/10 px-2 py-2.5 font-mono text-[11px] font-medium text-[#FCA5A5] transition-colors hover:bg-[#F87171]/20 disabled:opacity-60"
               >
                 100% Cap
               </button>
             </div>
           </div>
 
-          {provider.id === 'antigravity' ? (
-            <div className="space-y-4">
-              <div className="rounded-lg border border-white/8 bg-[#111114] p-3.5 space-y-3">
-                <p className="text-xs font-medium text-zinc-200">Gemini Models (Sub-Quota)</p>
+          {/* 3. Collapsible Fine-Tune Accordion */}
+          <div className="rounded-xl border border-white/8 bg-[#111114]/70">
+            <button
+              type="button"
+              onClick={() => setShowManual((v) => !v)}
+              className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-zinc-300 hover:text-zinc-100"
+            >
+              <span>Fine-tune manually (optional)</span>
+              {showManual ? (
+                <ChevronUp className="h-4 w-4 text-zinc-500" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-zinc-500" />
+              )}
+            </button>
+
+            {showManual && (
+              <form onSubmit={handleSubmit} className="space-y-4 border-t border-white/8 px-4 py-4">
+                {provider.id === 'antigravity' ? (
+                  <div className="space-y-3">
+                    <div className="rounded-lg border border-white/8 bg-[#0D0D10] p-3 space-y-2.5">
+                      <p className="text-xs font-medium text-zinc-200">Gemini Models</p>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="text-[11px] text-zinc-500">Used %</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={geminiSubPct}
+                            onChange={(e) => setGeminiSubPct(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-zinc-500">Resets at</label>
+                          <input
+                            type="datetime-local"
+                            value={geminiSubReset}
+                            onChange={(e) => setGeminiSubReset(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2 py-1.5 font-mono text-[11px] text-zinc-100 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-white/8 bg-[#0D0D10] p-3 space-y-2.5">
+                      <p className="text-xs font-medium text-zinc-200">Claude / GPT Models</p>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="text-[11px] text-zinc-500">Used %</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={claudeGptSubPct}
+                            onChange={(e) => setClaudeGptSubPct(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-zinc-500">Resets at</label>
+                          <input
+                            type="datetime-local"
+                            value={claudeGptSubReset}
+                            onChange={(e) => setClaudeGptSubReset(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2 py-1.5 font-mono text-[11px] text-zinc-100 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] text-zinc-400">5h Used %</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={fiveHourPct}
+                        onChange={(e) => setFiveHourPct(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-zinc-400">5h Reset Timer</label>
+                      <input
+                        type="datetime-local"
+                        value={fiveHourReset}
+                        onChange={(e) => setFiveHourReset(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2 py-1.5 font-mono text-[11px] text-zinc-100 outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] text-zinc-500">Used %</label>
+                    <label className="text-[11px] text-zinc-400">Weekly Used %</label>
                     <input
                       type="number"
                       min={0}
                       max={100}
-                      value={geminiSubPct}
-                      onChange={(e) => setGeminiSubPct(e.target.value)}
-                      placeholder="e.g. 60"
-                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
+                      value={weeklyPct}
+                      onChange={(e) => setWeeklyPct(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none"
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-zinc-500">Resets at</label>
-                    <input
-                      type="datetime-local"
-                      value={geminiSubReset}
-                      onChange={(e) => setGeminiSubReset(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2 py-1.5 font-mono text-[11px] text-zinc-100 outline-none focus:border-zinc-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-white/8 bg-[#111114] p-3.5 space-y-3">
-                <p className="text-xs font-medium text-zinc-200">Claude / GPT Models (Sub-Quota)</p>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] text-zinc-500">Used %</label>
+                    <label className="text-[11px] text-zinc-400">Extra Credits ($)</label>
                     <input
                       type="number"
                       min={0}
-                      max={100}
-                      value={claudeGptSubPct}
-                      onChange={(e) => setClaudeGptSubPct(e.target.value)}
-                      placeholder="e.g. 35"
-                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-zinc-500">Resets at</label>
-                    <input
-                      type="datetime-local"
-                      value={claudeGptSubReset}
-                      onChange={(e) => setClaudeGptSubReset(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2 py-1.5 font-mono text-[11px] text-zinc-100 outline-none focus:border-zinc-500"
+                      step="0.01"
+                      value={creditsUsd}
+                      onChange={(e) => setCreditsUsd(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none"
                     />
                   </div>
                 </div>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] text-zinc-400">5h Window Used %</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={fiveHourPct}
-                  onChange={(e) => setFiveHourPct(e.target.value)}
-                  placeholder="0 – 100"
-                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] text-zinc-400">5h Reset Timer</label>
-                <input
-                  type="datetime-local"
-                  value={fiveHourReset}
-                  onChange={(e) => setFiveHourReset(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-2.5 py-2 font-mono text-[11px] text-zinc-100 outline-none focus:border-zinc-500"
-                />
-              </div>
-            </div>
-          )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-[11px] text-zinc-400">Weekly Cap Used %</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={weeklyPct}
-                onChange={(e) => setWeeklyPct(e.target.value)}
-                placeholder="0 – 100"
-                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-zinc-400">Extra Credits Balance ($)</label>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={creditsUsd}
-                onChange={(e) => setCreditsUsd(e.target.value)}
-                placeholder="e.g. 14.20"
-                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
-              />
-            </div>
-          </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Overflow State</label>
+                    <select
+                      value={usingCredits}
+                      onChange={(e) => setUsingCredits(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 text-xs text-zinc-100 outline-none"
+                    >
+                      <option value="auto">Auto</option>
+                      <option value="true">Using Credits</option>
+                      <option value="false">Not Using Credits</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Display Override</label>
+                    <select
+                      value={displayOverride}
+                      onChange={(e) => setDisplayOverride(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 text-xs text-zinc-100 outline-none"
+                    >
+                      <option value="inherit">Global</option>
+                      <option value="both">Both ($ · %)</option>
+                      <option value="percent">% Only</option>
+                      <option value="dollars">$ Only</option>
+                      <option value="compact">Slim</option>
+                    </select>
+                  </div>
+                </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-[11px] text-zinc-400">Credit Overflow State</label>
-              <select
-                value={usingCredits}
-                onChange={(e) => setUsingCredits(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-              >
-                <option value="auto">Auto (when 100% + credits)</option>
-                <option value="true">Force Using Credits</option>
-                <option value="false">Force Not Using Credits</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-[11px] text-zinc-400">Card Display Override</label>
-              <select
-                value={displayOverride}
-                onChange={(e) => setDisplayOverride(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-              >
-                <option value="inherit">Use Global Setting</option>
-                <option value="both">Both ($ · %)</option>
-                <option value="percent">Percentage Only</option>
-                <option value="dollars">Dollar Balance Only</option>
-                <option value="compact">Compact</option>
-              </select>
-            </div>
-          </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Plan (e.g. Max 5x)</label>
+                    <input
+                      type="text"
+                      value={planLabel}
+                      onChange={(e) => setPlanLabel(e.target.value)}
+                      placeholder="Pro / Max 5x"
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-1.5 text-xs text-zinc-100 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Monthly Sub ($)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={monthlySub}
+                      onChange={(e) => setMonthlySub(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none"
+                    />
+                  </div>
+                </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-[11px] text-zinc-400">Plan Label</label>
-              <input
-                type="text"
-                value={planLabel}
-                onChange={(e) => setPlanLabel(e.target.value)}
-                placeholder="Pro / Plus / Max"
-                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-zinc-400">Monthly Sub Cost ($)</label>
-              <input
-                type="number"
-                min={0}
-                step="1"
-                value={monthlySub}
-                onChange={(e) => setMonthlySub(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
-              />
-            </div>
-          </div>
+                <div>
+                  <label className="text-[11px] text-zinc-400">Custom Log Path</label>
+                  <input
+                    type="text"
+                    value={pathInput}
+                    onChange={(e) => setPathInput(e.target.value)}
+                    placeholder={provider.pathsChecked[0] ?? '~/.claude/projects'}
+                    className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-1.5 font-mono text-[11px] text-zinc-200 outline-none"
+                  />
+                </div>
 
-          <div>
-            <label className="text-[11px] text-zinc-400">
-              Custom Local Log / Snapshot Path (optional)
-            </label>
-            <input
-              type="text"
-              value={pathInput}
-              onChange={(e) => setPathInput(e.target.value)}
-              placeholder={provider.pathsChecked[0] ?? '~/.claude/projects'}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#111114] px-3 py-2 font-mono text-[11px] text-zinc-200 outline-none focus:border-zinc-500"
-            />
-            {provider.note && (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">{provider.note}</p>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="rounded-lg bg-zinc-100 px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
+                  >
+                    {saving ? 'Saving…' : 'Save'}
+                  </button>
+                </div>
+              </form>
             )}
           </div>
 
-          <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-white/8 bg-[#0D0D10] pt-4 pb-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-white/10 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.06]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-60"
-            >
-              {saving ? 'Saving…' : 'Save Sync'}
-            </button>
-          </div>
-        </form>
+          {provider.note && (
+            <p className="px-1 text-[11px] leading-relaxed text-zinc-500">{provider.note}</p>
+          )}
+        </div>
       </div>
     </div>
   );

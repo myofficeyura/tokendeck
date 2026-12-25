@@ -107,24 +107,64 @@ function mergeProvider(
   const manual = state.manual[scan.providerId] ?? {};
   const threshold = state.settings.warningThresholdPercent;
 
+  // Determine plan multiplier for Claude auto-estimation (e.g., Max 5x / Max 20x)
+  const monthlySubUsd =
+    typeof manual.monthlySubUsd === 'number'
+      ? manual.monthlySubUsd
+      : state.settings.monthlySubUsd[scan.providerId] ?? 20;
+  const planStr = (manual.planLabel ?? scan.planType ?? '').toLowerCase();
+  const estScale =
+    scan.providerId === 'anthropic'
+      ? planStr.includes('20x') || monthlySubUsd >= 180
+        ? 20
+        : planStr.includes('5x') || planStr.includes('max') || monthlySubUsd >= 90
+          ? 5
+          : 1
+      : 1;
+
   // Determine whether manual sync overrides local data (newer timestamp or missing exact quota)
   const manualUpdatedMs = manual.updatedAt ? Date.parse(manual.updatedAt) : -1;
   const hasManualFiveHour = typeof manual.fiveHourUsedPercent === 'number';
   const hasManualWeekly = typeof manual.weeklyUsedPercent === 'number';
 
-  const rawFiveHourPct =
-    hasManualFiveHour && (!scan.exactFiveHour || scan.providerId !== 'openai' || manualUpdatedMs > nowMs - 2 * 60 * 60_000)
-      ? manual.fiveHourUsedPercent!
-      : scan.exactFiveHour?.usedPercent ?? null;
+  const scaledEstFiveHourPct =
+    scan.estimatedFiveHour?.usedPercent !== undefined && scan.estimatedFiveHour.usedPercent !== null
+      ? scan.estimatedFiveHour.usedPercent === 0
+        ? 0
+        : Math.min(100, Math.max(1, Math.round(scan.estimatedFiveHour.usedPercent / estScale)))
+      : null;
+
+  const scaledEstWeeklyPct =
+    scan.estimatedWeekly?.usedPercent !== undefined && scan.estimatedWeekly.usedPercent !== null
+      ? scan.estimatedWeekly.usedPercent === 0
+        ? 0
+        : Math.min(100, Math.max(1, Math.round(scan.estimatedWeekly.usedPercent / estScale)))
+      : null;
+
+  const useManualFiveHour =
+    hasManualFiveHour &&
+    (!scan.exactFiveHour || scan.providerId !== 'openai' || manualUpdatedMs > nowMs - 2 * 60 * 60_000);
+
+  const rawFiveHourPct = useManualFiveHour
+    ? manual.fiveHourUsedPercent!
+    : scan.exactFiveHour?.usedPercent ??
+      scaledEstFiveHourPct ??
+      (scan.providerId === 'gemini' ? 0 : null);
 
   const rawFiveHourReset =
-    manual.fiveHourResetsAt ?? scan.exactFiveHour?.resetsAt ?? scan.estimatedWindowResetsAt;
+    manual.fiveHourResetsAt ??
+    scan.exactFiveHour?.resetsAt ??
+    scan.estimatedFiveHour?.resetsAt ??
+    scan.estimatedWindowResetsAt;
   const norm5h = normalizeResetIso(rawFiveHourReset, nowMs);
-  const effectiveFiveHourPct = norm5h.expired && rawFiveHourPct !== null && !scan.exactFiveHour ? 0 : rawFiveHourPct;
+  const effectiveFiveHourPct =
+    norm5h.expired && rawFiveHourPct !== null && !scan.exactFiveHour ? 0 : rawFiveHourPct;
 
   const rawWeeklyPct = hasManualWeekly
     ? manual.weeklyUsedPercent!
-    : scan.exactWeekly?.usedPercent ?? null;
+    : scan.exactWeekly?.usedPercent ??
+      scaledEstWeeklyPct ??
+      (scan.providerId === 'gemini' ? 0 : null);
   const normWeekly = normalizeResetIso(manual.weeklyResetsAt ?? scan.exactWeekly?.resetsAt, nowMs);
 
   const creditsBalanceUsd =
@@ -140,14 +180,22 @@ function mergeProvider(
 
   // Sub-quotas (Antigravity: Gemini Models + Claude / GPT Models)
   let subQuotas: SubQuotaState[] | null = null;
+  let usedEstimatedSub = false;
   if (scan.providerId === 'antigravity') {
-    const baseSubs = scan.exactSubQuotas ?? [
-      { id: 'gemini', label: 'Gemini Models', usedPercent: null, resetsAt: null },
-      { id: 'claude_gpt', label: 'Claude / GPT Models', usedPercent: null, resetsAt: null },
-    ];
+    const baseSubs =
+      scan.exactSubQuotas?.some((s) => s.usedPercent !== null)
+        ? scan.exactSubQuotas
+        : scan.estimatedSubQuotas ??
+          scan.exactSubQuotas ?? [
+            { id: 'gemini', label: 'Gemini Models', usedPercent: 0, resetsAt: null },
+            { id: 'claude_gpt', label: 'Claude / GPT Models', usedPercent: 0, resetsAt: null },
+          ];
+    usedEstimatedSub =
+      !scan.exactSubQuotas?.some((s) => s.usedPercent !== null) && scan.estimatedSubQuotas !== null;
+
     subQuotas = baseSubs.map((sub) => {
       const m = manual.subQuotas?.[sub.id];
-      const rawPct = typeof m?.usedPercent === 'number' ? m.usedPercent : sub.usedPercent;
+      const rawPct = typeof m?.usedPercent === 'number' ? m.usedPercent : sub.usedPercent ?? 0;
       const norm = normalizeResetIso(m?.resetsAt ?? sub.resetsAt, nowMs);
       const pct = norm.expired && rawPct !== null ? 0 : rawPct;
       const status = computeHealth(pct, usingCredits, threshold);
@@ -163,10 +211,12 @@ function mergeProvider(
         status,
         paceLabel:
           pct === null
-            ? 'Sync % to track runway'
+            ? 'Ready'
             : pct >= 100
               ? 'Exhausted · waiting for reset'
-              : `${Math.round(100 - pct)}% remaining`,
+              : pct === 0
+                ? 'Ready'
+                : `${Math.round(100 - pct)}% remaining`,
       };
     });
   }
@@ -185,23 +235,32 @@ function mergeProvider(
 
   const status = computeHealth(finalFiveHourPct, usingCredits, threshold);
 
+  const hasExactQuota =
+    Boolean(scan.exactFiveHour) ||
+    Boolean(scan.exactSubQuotas?.some((s) => s.usedPercent !== null));
+  const usedEstimation =
+    !useManualFiveHour &&
+    (scaledEstFiveHourPct !== null || usedEstimatedSub) &&
+    !hasExactQuota;
+
   let syncMode: SyncMode;
   let syncLabel: ProviderView['syncLabel'];
-  if (scan.syncCapability === 'auto' && scan.detected) {
+  if (hasExactQuota && scan.detected) {
     syncMode = 'auto_synced';
     syncLabel = 'Auto-Synced';
+  } else if (usedEstimation) {
+    syncMode = 'auto_estimated';
+    syncLabel = 'Auto-Estimated';
   } else if (scan.detected) {
     syncMode = 'local_manual';
     syncLabel = 'Local + Manual';
+  } else if (scan.providerId === 'gemini' && !hasManualFiveHour) {
+    syncMode = 'manual';
+    syncLabel = 'Ready · Web';
   } else {
     syncMode = 'manual';
     syncLabel = 'Manual';
   }
-
-  const monthlySubUsd =
-    typeof manual.monthlySubUsd === 'number'
-      ? manual.monthlySubUsd
-      : state.settings.monthlySubUsd[scan.providerId] ?? 20;
 
   const estimatedMonthlyApiUsd = scan.apiValue7dUsd * 4.28;
   const estimatedSavingsMonthlyUsd = Number(

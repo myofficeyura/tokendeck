@@ -40,7 +40,7 @@ export function ProviderCard({
   const fiveHourPct = provider.fiveHour.usedPercent;
   const weeklyPct = provider.weekly.usedPercent;
 
-  const needsSetupPrompt = !isDemo && !provider.detected && provider.fiveHour.usedPercent === null;
+  const needsSetupPrompt = !isDemo && !provider.detected && provider.id !== 'gemini' && provider.fiveHour.usedPercent === null;
 
   return (
     <article
@@ -76,14 +76,16 @@ export function ProviderCard({
             className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
               provider.syncMode === 'auto_synced'
                 ? 'border-[#34D399]/25 bg-[#34D399]/10 text-[#6EE7B7]'
-                : provider.syncMode === 'local_manual'
-                  ? 'border-white/10 bg-white/[0.04] text-zinc-300'
-                  : 'border-white/8 bg-white/[0.02] text-zinc-400'
+                : provider.syncMode === 'auto_estimated'
+                  ? 'border-[#34D399]/20 bg-[#34D399]/[0.06] text-zinc-200'
+                  : provider.syncMode === 'local_manual'
+                    ? 'border-white/10 bg-white/[0.04] text-zinc-300'
+                    : 'border-white/8 bg-white/[0.02] text-zinc-400'
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                provider.syncMode === 'auto_synced'
+                provider.syncMode === 'auto_synced' || provider.syncMode === 'auto_estimated'
                   ? 'bg-[#34D399]'
                   : provider.syncMode === 'local_manual'
                     ? 'bg-zinc-300'

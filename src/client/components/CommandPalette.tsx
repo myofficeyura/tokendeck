@@ -24,9 +24,11 @@ interface CommandPaletteProps {
   open: boolean;
   providers: ProviderView[];
   mode: 'live' | 'demo';
+  detailedMode: boolean;
   privacyShield: boolean;
   onClose: () => void;
   onSyncProvider: (provider: ProviderView) => void;
+  onToggleDetailed: () => void;
   onToggleDemo: () => void;
   onTogglePrivacy: () => void;
   onDisplayMode: (mode: DisplayMode) => void;
@@ -40,9 +42,11 @@ export function CommandPalette({
   open,
   providers,
   mode,
+  detailedMode,
   privacyShield,
   onClose,
   onSyncProvider,
+  onToggleDetailed,
   onToggleDemo,
   onTogglePrivacy,
   onDisplayMode,
@@ -57,6 +61,13 @@ export function CommandPalette({
 
   const items = useMemo<CommandItem[]>(() => {
     const base: CommandItem[] = [
+      {
+        id: 'toggle-detailed',
+        label: detailedMode ? 'Switch to Simple Mode (Numbers Only)' : 'Switch to Detailed Mode',
+        group: 'Quick Actions',
+        icon: <Sliders className="h-4 w-4 text-[#34D399]" />,
+        action: onToggleDetailed,
+      },
       {
         id: 'toggle-demo',
         label: mode === 'demo' ? 'Switch to Live Local Mode' : 'Switch to Demo Mode',
@@ -140,7 +151,9 @@ export function CommandPalette({
   }, [
     providers,
     mode,
+    detailedMode,
     privacyShield,
+    onToggleDetailed,
     onToggleDemo,
     onTogglePrivacy,
     onDisplayMode,

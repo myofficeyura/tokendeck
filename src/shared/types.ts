@@ -4,7 +4,7 @@ export type PoolType = 'shared' | 'independent';
 
 export type SyncCapability = 'auto' | 'hybrid' | 'manual';
 
-export type SyncMode = 'auto_synced' | 'local_manual' | 'manual';
+export type SyncMode = 'auto_synced' | 'auto_estimated' | 'local_manual' | 'manual';
 
 export type DisplayMode = 'both' | 'percent' | 'dollars' | 'compact';
 
@@ -94,6 +94,17 @@ export interface LocalAdapterScanResult {
     usedPercent: number | null;
     resetsAt: string | null;
   }> | null;
+  /** Zero-config estimated 5h window from local log activity (fallback when no exact quota file) */
+  estimatedFiveHour: QuotaWindowState | null;
+  /** Zero-config estimated weekly cap from local log activity */
+  estimatedWeekly: QuotaWindowState | null;
+  /** Zero-config estimated sub-quotas from local activity (e.g., Antigravity) */
+  estimatedSubQuotas: Array<{
+    id: string;
+    label: string;
+    usedPercent: number;
+    resetsAt: string | null;
+  }> | null;
   daily7d: DailyActivity[];
   topModel: string | null;
   note: string | null;
@@ -153,6 +164,7 @@ export interface RoutingRule {
 }
 
 export interface AppSettings {
+  detailedMode: boolean;
   displayMode: DisplayMode;
   privacyShield: boolean;
   alertsEnabled: boolean;
@@ -171,7 +183,7 @@ export interface ProviderView {
   poolType: PoolType;
   poolTag: 'Shared Pool' | 'Independent Pool';
   syncMode: SyncMode;
-  syncLabel: 'Auto-Synced' | 'Local + Manual' | 'Manual';
+  syncLabel: 'Auto-Synced' | 'Auto-Estimated' | 'Local + Manual' | 'Ready · Web' | 'Manual';
   planLabel: string | null;
   detected: boolean;
   pathsChecked: string[];

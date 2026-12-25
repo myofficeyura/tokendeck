@@ -15,6 +15,7 @@ export const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
 export function createDefaultSettings(): AppSettings {
   return {
+    detailedMode: true,
     displayMode: 'both',
     privacyShield: false,
     alertsEnabled: false,
@@ -40,6 +41,8 @@ function mergeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
   if (!raw || typeof raw !== 'object') return defaults;
 
   return {
+    detailedMode:
+      typeof raw.detailedMode === 'boolean' ? raw.detailedMode : defaults.detailedMode,
     displayMode:
       raw.displayMode === 'both' ||
       raw.displayMode === 'percent' ||

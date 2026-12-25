@@ -83,6 +83,9 @@ Zero private APIs. Zero background browser scraping. All paths are resolved dyna
 
 ## Key Features
 
+- **Simple / Detailed Toggle** — Defaults to **Detailed** with full analytics; flip one top-bar switch off for **Simple Mode** (calm, numbers-only cards, slim bars, reset timers, and a 1-line "Use now" strip).
+- **Zero-Config Start** — Run one command and all 4 cards come alive immediately: Codex auto-syncs exact local `rate_limits`, Claude and Antigravity auto-estimate from your local logs/activity, and standalone Gemini starts ready.
+- **2-Second Smart Paste & 1-Tap Calibrate** — No tedious forms. Paste raw text from `/usage` or your plan page to auto-extract `%`, reset timer, weekly cap, and credits — or click `0%` / `50%` / `85%` / `100%` in one tap.
 - **Unified Pool & Quota View** — Shared vs. Independent tags, Antigravity dual sub-bars, 5-hour rolling countdowns, weekly cap bars, amber/crimson `Using Credits` overflow alert, and API-equivalent savings badge.
 - **Display Mode Switcher** — Global toggle (`Both`, `%`, `$`, `Slim`) plus per-provider overrides.
 - **Smart Tool Routing ("Best Tool Right Now")** — Maps *Coding*, *UI / UX*, *Brainstorming*, and *Research & Long Context* to your preferred primary tool and automatically promotes the healthiest fallback when a pool depletes or burns paid credits.
