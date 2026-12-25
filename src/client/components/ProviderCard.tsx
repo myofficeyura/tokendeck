@@ -76,10 +76,10 @@ export function ProviderCard({
               </span>
             )}
           </div>
-          <p className="mt-1 flex items-center gap-1.5 text-xs text-zinc-500">
-            <span>{provider.subtitle}</span>
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-zinc-500">
+            <span className="whitespace-nowrap">{provider.subtitle}</span>
             <span className="text-zinc-700">·</span>
-            <span className="font-mono text-[10px] text-zinc-400">{provider.poolTag}</span>
+            <span className="whitespace-nowrap font-mono text-[10px] text-zinc-400">{provider.poolTag}</span>
           </p>
         </div>
 

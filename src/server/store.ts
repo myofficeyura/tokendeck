@@ -74,8 +74,27 @@ function mergeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
       ...(raw.pricing && typeof raw.pricing === 'object' ? raw.pricing : {}),
     },
     routingRules:
-      Array.isArray(raw.routingRules) && raw.routingRules.length > 0
-        ? raw.routingRules
+      Array.isArray(raw.routingRules) &&
+      raw.routingRules.length > 0 &&
+      raw.routingRules.every(
+        (r) =>
+          (r.primaryProvider === 'anthropic' ||
+            r.primaryProvider === 'openai' ||
+            r.primaryProvider === 'antigravity') &&
+          r.primaryTool !== 'ChatGPT' &&
+          r.primaryTool !== 'Gemini',
+      )
+        ? raw.routingRules.map((r) => ({
+            ...r,
+            fallbacks: Array.isArray(r.fallbacks)
+              ? r.fallbacks.filter(
+                  (f) =>
+                    f.provider === 'anthropic' ||
+                    f.provider === 'openai' ||
+                    f.provider === 'antigravity',
+                )
+              : [],
+          }))
         : defaults.routingRules,
     promos: Array.isArray(raw.promos) ? raw.promos : defaults.promos,
   };
