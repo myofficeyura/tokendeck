@@ -1,5 +1,5 @@
 import type { DashboardResponse } from '../../shared/types.js';
-import { formatCurrency } from './format.js';
+import { formatCurrency, formatTokens } from './format.js';
 
 export type CardFormat = 'landscape' | 'square';
 
@@ -47,8 +47,8 @@ export function renderUsageCardToCanvas(
     }
   }
 
-  const pad = isSquare ? 56 : 48;
-  roundRect(ctx, pad, pad, W - pad * 2, H - pad * 2, 24);
+  const pad = isSquare ? 54 : 46;
+  roundRect(ctx, pad, pad, W - pad * 2, H - pad * 2, 26);
   ctx.fillStyle = '#111114';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.09)';
@@ -57,8 +57,9 @@ export function renderUsageCardToCanvas(
 
   const innerX = pad + 52;
   const innerW = W - (pad + 52) * 2;
-  let y = pad + 62;
+  let y = pad + 60;
 
+  // Brand row
   ctx.fillStyle = '#34D399';
   roundRect(ctx, innerX, y - 17, 14, 14, 4);
   ctx.fill();
@@ -69,13 +70,40 @@ export function renderUsageCardToCanvas(
 
   ctx.fillStyle = '#71717A';
   ctx.font = '500 14px "JetBrains Mono", monospace';
-  const badgeText = data.mode === 'demo' ? 'DEMO SNAPSHOT' : 'LIVE LOCAL QUOTAS';
+  const badgeText = data.mode === 'demo' ? 'DEMO SNAPSHOT' : 'LIFETIME + LIVE QUOTAS';
   const bw = ctx.measureText(badgeText).width;
   ctx.fillText(badgeText, innerX + innerW - bw, y - 2);
 
-  y += isSquare ? 90 : 66;
+  // Total Lifetime Tokens & Sessions Hero
+  const totalTokens = data.providers.reduce((sum, p) => sum + p.tokensLifetime.total, 0);
+  const totalSessions = data.providers.reduce((sum, p) => sum + p.sessionCountLifetime, 0);
 
-  const rowGap = isSquare ? 190 : 122;
+  y += isSquare ? 78 : 54;
+  ctx.fillStyle = '#71717A';
+  ctx.font = '500 14px "JetBrains Mono", monospace';
+  ctx.fillText('TOTAL LIFETIME USAGE', innerX, y);
+
+  y += isSquare ? 70 : 54;
+  ctx.fillStyle = '#FAFAFA';
+  ctx.font = `600 ${isSquare ? 68 : 50}px "JetBrains Mono", monospace`;
+  const tokStr = `${formatTokens(totalTokens)} tok`;
+  ctx.fillText(tokStr, innerX, y);
+
+  const tokW = ctx.measureText(tokStr).width;
+  ctx.fillStyle = '#34D399';
+  ctx.font = `500 ${isSquare ? 28 : 22}px "JetBrains Mono", monospace`;
+  ctx.fillText(`·  ${totalSessions} sessions`, innerX + tokW + 22, y - 6);
+
+  y += isSquare ? 48 : 30;
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.beginPath();
+  ctx.moveTo(innerX, y);
+  ctx.lineTo(innerX + innerW, y);
+  ctx.stroke();
+
+  // Per-agent rows: Name + Lifetime Tokens & Sessions + % left bar
+  y += isSquare ? 66 : 48;
+  const rowGap = isSquare ? 185 : 98;
   data.providers.forEach((p, idx) => {
     const ry = y + idx * rowGap;
     const leftPct = p.fiveHour.usedPercent === null ? null : Math.max(0, 100 - p.fiveHour.usedPercent);
@@ -87,25 +115,30 @@ export function renderUsageCardToCanvas(
           : '#34D399';
 
     ctx.fillStyle = '#FAFAFA';
-    ctx.font = `600 ${isSquare ? 32 : 26}px Inter, system-ui, sans-serif`;
+    ctx.font = `600 ${isSquare ? 32 : 24}px Inter, system-ui, sans-serif`;
     ctx.fillText(p.name, innerX, ry);
 
-    ctx.fillStyle = '#71717A';
-    ctx.font = `500 ${isSquare ? 16 : 14}px "JetBrains Mono", monospace`;
-    ctx.fillText(p.syncLabel, innerX, ry + (isSquare ? 30 : 24));
+    // Tokens & sessions directly under the agent name
+    ctx.fillStyle = '#A1A1AA';
+    ctx.font = `500 ${isSquare ? 20 : 15}px "JetBrains Mono", monospace`;
+    ctx.fillText(
+      `${formatTokens(p.tokensLifetime.total)} tokens  ·  ${p.sessionCountLifetime} sessions`,
+      innerX,
+      ry + (isSquare ? 34 : 24),
+    );
 
     const metric = p.credits.usingCredits
       ? `${formatCurrency(p.credits.balanceUsd, privacyShield)} credits`
       : leftPct === null
-        ? 'Not synced'
+        ? p.syncLabel
         : `${leftPct}% left`;
     ctx.fillStyle = barColor;
-    ctx.font = `600 ${isSquare ? 42 : 34}px "JetBrains Mono", monospace`;
+    ctx.font = `600 ${isSquare ? 36 : 26}px "JetBrains Mono", monospace`;
     const mw = ctx.measureText(metric).width;
     ctx.fillText(metric, innerX + innerW - mw, ry + 6);
 
-    const barY = ry + (isSquare ? 54 : 44);
-    const barH = isSquare ? 18 : 14;
+    const barY = ry + (isSquare ? 60 : 40);
+    const barH = isSquare ? 16 : 11;
     roundRect(ctx, innerX, barY, innerW, barH, barH / 2);
     ctx.fillStyle = 'rgba(255,255,255,0.07)';
     ctx.fill();

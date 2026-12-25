@@ -16,7 +16,7 @@ export function ExportCardModal({
   defaultPrivacyShield,
   onClose,
 }: ExportCardModalProps) {
-  const [format, setFormat] = useState<CardFormat>('landscape');
+  const [format, setFormat] = useState<CardFormat>('square');
   const [maskDollars, setMaskDollars] = useState(defaultPrivacyShield);
   const [copied, setCopied] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -87,6 +87,17 @@ export function ExportCardModal({
           <div className="inline-flex rounded-lg border border-white/10 bg-[#111114] p-0.5">
             <button
               type="button"
+              onClick={() => setFormat('square')}
+              className={`rounded-md px-3 py-1 font-mono text-[11px] font-medium transition-colors ${
+                format === 'square'
+                  ? 'bg-zinc-100 text-zinc-950'
+                  : 'text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              1:1 (1080×1080)
+            </button>
+            <button
+              type="button"
               onClick={() => setFormat('landscape')}
               className={`rounded-md px-3 py-1 font-mono text-[11px] font-medium transition-colors ${
                 format === 'landscape'
@@ -95,17 +106,6 @@ export function ExportCardModal({
               }`}
             >
               1200×630 (X / LinkedIn)
-            </button>
-            <button
-              type="button"
-              onClick={() => setFormat('square')}
-              className={`rounded-md px-3 py-1 font-mono text-[11px] font-medium transition-colors ${
-                format === 'square'
-                  ? 'bg-zinc-100 text-zinc-950'
-                  : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              1080×1080 (IG / TikTok)
             </button>
           </div>
 

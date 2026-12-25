@@ -21,6 +21,7 @@ import {
 } from '../lib/format.js';
 
 export type DetailSection = 'overview' | 'sync' | 'activity' | 'plan';
+type ActivityRange = '7d' | '30d' | 'lifetime' | 'custom';
 
 interface AgentDetailViewProps {
   provider: ProviderView;
@@ -44,6 +45,13 @@ const USAGE_URLS: Partial<Record<ProviderId, { label: string; url: string }>> = 
   openai: { label: 'chatgpt.com/codex/settings/usage', url: 'https://chatgpt.com/codex/settings/usage' },
 };
 
+function toDateInput(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function AgentDetailView({
   provider,
   section,
@@ -62,6 +70,14 @@ export function AgentDetailView({
   const [pathInput, setPathInput] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const [range, setRange] = useState<ActivityRange>('lifetime');
+  const [customFrom, setCustomFrom] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 14);
+    return toDateInput(d);
+  });
+  const [customTo, setCustomTo] = useState(() => toDateInput(new Date()));
+
   useEffect(() => {
     setPasteText('');
     setCreditsInput(provider.credits.balanceUsd !== null ? String(provider.credits.balanceUsd) : '');
@@ -74,12 +90,37 @@ export function AgentDetailView({
     return parseSmartPaste(pasteText, provider.id);
   }, [pasteText, provider.id]);
 
+  const filteredHistory = useMemo(() => {
+    const all = [...provider.dailyHistory].sort((a, b) => b.date.localeCompare(a.date));
+    if (range === 'lifetime') return all;
+    if (range === 'custom') {
+      return all.filter((d) => (!customFrom || d.date >= customFrom) && (!customTo || d.date <= customTo));
+    }
+    const daysBack = range === '7d' ? 6 : 29;
+    const cutoff = new Date(nowMs);
+    cutoff.setHours(0, 0, 0, 0);
+    cutoff.setDate(cutoff.getDate() - daysBack);
+    const cutoffKey = toDateInput(cutoff);
+    return all.filter((d) => d.date >= cutoffKey);
+  }, [provider.dailyHistory, range, customFrom, customTo, nowMs]);
+
+  const rangeTotals = useMemo(() => {
+    let tokens = 0;
+    let sessions = 0;
+    for (const d of filteredHistory) {
+      tokens += d.tokens;
+      sessions += d.sessions;
+    }
+    return { tokens, sessions };
+  }, [filteredHistory]);
+
   const colors = statusColorClasses(provider.status);
   const left5h =
     provider.fiveHour.usedPercent === null ? null : Math.max(0, 100 - provider.fiveHour.usedPercent);
   const leftWk =
     provider.weekly.usedPercent === null ? null : Math.max(0, 100 - provider.weekly.usedPercent);
   const usageLink = USAGE_URLS[provider.id];
+  const showGreenSync = provider.syncMode === 'auto_synced' || provider.syncLabel === 'Live';
 
   const syncMechanismLabel =
     provider.id === 'anthropic'
@@ -94,30 +135,6 @@ export function AgentDetailView({
     try {
       await onSaveManual(provider.id, parsed.patch, pathInput.trim() || null);
       setPasteText('');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleQuickLeft = async (leftPct: number) => {
-    const usedPct = Math.max(0, Math.min(100, 100 - leftPct));
-    const resetsAt = leftPct === 100 ? null : new Date(Date.now() + 3 * 3600_000).toISOString();
-    setSaving(true);
-    try {
-      const patch: ProviderManualState =
-        provider.id === 'antigravity'
-          ? {
-              subQuotas: {
-                gemini: { usedPercent: usedPct, resetsAt },
-                claude_gpt: { usedPercent: usedPct, resetsAt },
-              },
-            }
-          : {
-              fiveHourUsedPercent: usedPct,
-              fiveHourResetsAt: resetsAt,
-              ...(usedPct < 100 ? { usingCreditsOverride: false } : {}),
-            };
-      await onSaveManual(provider.id, patch, pathInput.trim() || null);
     } finally {
       setSaving(false);
     }
@@ -142,7 +159,7 @@ export function AgentDetailView({
     }
   };
 
-  // Level 3: Live Sync & Calibrate
+  // Level 3: Live Sync & Calibrate (NO Quick Set Remaining buttons)
   if (section === 'sync') {
     return (
       <div className="view-slide-in space-y-4">
@@ -154,7 +171,7 @@ export function AgentDetailView({
             </div>
             <span
               className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] ${
-                provider.syncMode === 'auto_synced'
+                showGreenSync
                   ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
                   : 'border-white/10 bg-white/[0.04] text-zinc-300'
               }`}
@@ -199,7 +216,7 @@ export function AgentDetailView({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-[#34D399]" />
-              <h3 className="text-sm font-semibold text-zinc-100">Quick Paste Override</h3>
+              <h3 className="text-sm font-semibold text-zinc-100">Smart Paste</h3>
             </div>
             {usageLink && (
               <a
@@ -246,70 +263,126 @@ export function AgentDetailView({
             </div>
           )}
         </div>
-
-        {/* 1-Tap Remaining Buttons */}
-        <div className="rounded-2xl border border-white/10 bg-[#111114] p-5">
-          <p className="text-xs font-medium text-zinc-400">Quick set remaining</p>
-          <div className="mt-3 grid grid-cols-4 gap-2">
-            {[100, 50, 15, 0].map((leftPct) => (
-              <button
-                key={leftPct}
-                type="button"
-                disabled={saving}
-                onClick={() => handleQuickLeft(leftPct)}
-                className="rounded-xl border border-white/10 bg-[#18181B] py-2.5 font-mono text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:opacity-60"
-              >
-                {leftPct}% left
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
     );
   }
 
-  // Level 3: 7-Day Activity (isolated to this agent only)
+  // Level 3: Activity & Tokens (7D / 30D / Lifetime / Custom with BOTH tokens & sessions)
   if (section === 'activity') {
     const maxScore = Math.max(
       1,
-      ...provider.daily7d.map((d) => (d.tokens > 0 ? d.tokens : d.sessions)),
+      ...filteredHistory.map((d) => (d.tokens > 0 ? d.tokens : d.sessions)),
     );
     return (
       <div className="view-slide-in space-y-4">
-        <div className="rounded-2xl border border-white/10 bg-[#111114] p-5">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold text-zinc-100">Last 7 Days</h2>
-            <span className="font-mono text-xs text-zinc-500 tabular-nums">
-              {provider.tokens7d.total > 0
-                ? `${formatTokens(provider.tokens7d.total)} tokens`
-                : `${provider.sessionCount7d} sessions`}
-            </span>
+        {/* Range Switcher */}
+        <div className="rounded-2xl border border-white/10 bg-[#111114] p-4 space-y-3">
+          <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/8 bg-[#09090B] p-1">
+            {(
+              [
+                { id: '7d', label: '7D' },
+                { id: '30d', label: '30D' },
+                { id: 'lifetime', label: 'Lifetime' },
+                { id: 'custom', label: 'Custom' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setRange(opt.id)}
+                className={`rounded-lg py-1.5 font-mono text-xs font-medium transition-colors ${
+                  range === opt.id
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
-          <div className="mt-5 space-y-3">
-            {provider.daily7d.map((day) => {
-              const val = day.tokens > 0 ? day.tokens : day.sessions;
-              const pct = val > 0 ? Math.max(4, Math.round((val / maxScore) * 100)) : 0;
-              const dt = new Date(`${day.date}T12:00:00`);
-              const label = dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-              return (
-                <div key={day.date} className="space-y-1">
-                  <div className="flex items-baseline justify-between font-mono text-xs tabular-nums">
-                    <span className="text-zinc-400">{label}</span>
-                    <span className="text-zinc-200">
-                      {day.tokens > 0 ? formatTokens(day.tokens) : `${day.sessions} sessions`}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                    <div
-                      className="h-full rounded-full bg-[#34D399]/75 transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+          {range === 'custom' && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-[10.5px] text-zinc-500">From</label>
+                <input
+                  type="date"
+                  value={customFrom}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10.5px] text-zinc-500">To</label>
+                <input
+                  type="date"
+                  value={customTo}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Range Totals */}
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="rounded-xl border border-white/8 bg-[#09090B] px-3.5 py-2.5">
+              <p className="text-[10.5px] uppercase tracking-wider text-zinc-500">Tokens</p>
+              <p className="mt-1 font-mono text-xl font-semibold text-zinc-50 tabular-nums">
+                {formatTokens(rangeTotals.tokens)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/8 bg-[#09090B] px-3.5 py-2.5">
+              <p className="text-[10.5px] uppercase tracking-wider text-zinc-500">Sessions</p>
+              <p className="mt-1 font-mono text-xl font-semibold text-zinc-50 tabular-nums">
+                {rangeTotals.sessions}
+              </p>
+            </div>
           </div>
+        </div>
+
+        {/* Daily Breakdown: BOTH tokens & sessions on every row */}
+        <div className="rounded-2xl border border-white/10 bg-[#111114] p-5">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Daily Breakdown ({filteredHistory.length} days)
+          </h2>
+
+          {filteredHistory.length === 0 ? (
+            <p className="py-8 text-center text-xs text-zinc-500">
+              No recorded activity in this range.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-3">
+              {filteredHistory.map((day) => {
+                const val = day.tokens > 0 ? day.tokens : day.sessions;
+                const pct = val > 0 ? Math.max(4, Math.round((val / maxScore) * 100)) : 0;
+                const dt = new Date(`${day.date}T12:00:00`);
+                const label = dt.toLocaleDateString('en-US', {
+                  weekday: 'short',
+                  month: 'short',
+                  day: 'numeric',
+                  year: range === 'lifetime' || range === 'custom' ? 'numeric' : undefined,
+                });
+                return (
+                  <div key={day.date} className="space-y-1">
+                    <div className="flex items-baseline justify-between gap-2 font-mono text-xs tabular-nums">
+                      <span className="text-zinc-400">{label}</span>
+                      <span className="text-zinc-200">
+                        {formatTokens(day.tokens)} tok · {day.sessions}{' '}
+                        {day.sessions === 1 ? 'session' : 'sessions'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                      <div
+                        className="h-full rounded-full bg-[#34D399]/75 transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -371,22 +444,33 @@ export function AgentDetailView({
     );
   }
 
-  // Level 2 Overview: Calm summary card + iOS/Phone-Settings grouped menu rows
+  // Level 2 Overview: Calm summary + lifetime tokens & sessions + Phone-Settings rows
   return (
     <div className="view-slide-in space-y-5">
-      {/* Agent Quota Summary */}
       <div className={`rounded-2xl border bg-[#111114] p-6 ${colors.border}`}>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full ${colors.dot}`} aria-hidden="true" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                provider.status === 'unknown' && showGreenSync ? 'bg-[#34D399]' : colors.dot
+              }`}
+              aria-hidden="true"
+            />
             <h1 className="text-xl font-semibold tracking-tight text-zinc-50">{provider.name}</h1>
+            <span className="font-mono text-xs text-zinc-500 tabular-nums">
+              {formatTokens(provider.tokensLifetime.total)} tok · {provider.sessionCountLifetime} sess
+            </span>
             {provider.activePromo && (
               <span className="rounded border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#6EE7B7]">
                 {provider.activePromo.multiplier}x until {formatShortEndDate(provider.activePromo.endsAt)}
               </span>
             )}
           </div>
-          <span className="font-mono text-xs text-zinc-400">{provider.syncLabel}</span>
+          <span
+            className={`font-mono text-xs ${showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-400'}`}
+          >
+            {provider.syncLabel}
+          </span>
         </div>
 
         {provider.subQuotas ? (
@@ -492,7 +576,13 @@ export function AgentDetailView({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="font-mono text-[11px] text-zinc-400">{provider.syncLabel}</span>
+            <span
+              className={`font-mono text-[11px] ${
+                showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-400'
+              }`}
+            >
+              {provider.syncLabel}
+            </span>
             <ChevronRight className="h-4 w-4 text-zinc-600" />
           </div>
         </button>
@@ -507,15 +597,13 @@ export function AgentDetailView({
               <BarChart3 className="h-4 w-4" />
             </span>
             <div>
-              <p className="text-sm font-medium text-zinc-100">7-Day Activity</p>
-              <p className="text-xs text-zinc-500">Daily usage breakdown</p>
+              <p className="text-sm font-medium text-zinc-100">Activity &amp; Tokens</p>
+              <p className="text-xs text-zinc-500">7D · 30D · Lifetime · Custom</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-              {provider.tokens7d.total > 0
-                ? formatTokens(provider.tokens7d.total)
-                : `${provider.sessionCount7d}s`}
+              {formatTokens(provider.tokensLifetime.total)} · {provider.sessionCountLifetime}s
             </span>
             <ChevronRight className="h-4 w-4 text-zinc-600" />
           </div>

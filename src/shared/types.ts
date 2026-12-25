@@ -77,10 +77,12 @@ export interface LocalAdapterScanResult {
   matchedPath: string | null;
   filesScanned: number;
   sessionCount7d: number;
+  sessionCountLifetime: number;
   lastActivityAt: string | null;
   planType: string | null;
   tokens5h: TokenBreakdown;
   tokens7d: TokenBreakdown;
+  tokensLifetime: TokenBreakdown;
   apiValue5hUsd: number;
   apiValue7dUsd: number;
   /** 10 buckets of 30 minutes each for the rolling 5-hour window */
@@ -105,6 +107,7 @@ export interface LocalAdapterScanResult {
     weeklyResetsAt?: string | null;
   }> | null;
   daily7d: DailyActivity[];
+  dailyHistory: DailyActivity[];
   topModel: string | null;
   note: string | null;
 }
@@ -201,13 +204,14 @@ export interface ProviderView {
   poolType: PoolType;
   poolTag: 'Shared Pool' | 'Independent Pool';
   syncMode: SyncMode;
-  syncLabel: 'Auto-Synced' | 'Hook Ready' | 'Local + Manual' | 'Manual';
+  syncLabel: 'Auto-Synced' | 'Live' | 'Local + Manual' | 'Manual';
   planLabel: string | null;
   detected: boolean;
   pathsChecked: string[];
   matchedPath: string | null;
   filesScanned: number;
   sessionCount7d: number;
+  sessionCountLifetime: number;
   lastActivityAt: string | null;
   fiveHour: QuotaWindowState;
   weekly: QuotaWindowState;
@@ -215,6 +219,7 @@ export interface ProviderView {
   subQuotas: SubQuotaState[] | null;
   tokens5h: TokenBreakdown;
   tokens7d: TokenBreakdown;
+  tokensLifetime: TokenBreakdown;
   apiValue7dUsd: number;
   monthlySubUsd: number;
   estimatedSavingsMonthlyUsd: number;
@@ -224,6 +229,7 @@ export interface ProviderView {
   status: HealthStatus;
   topModel: string | null;
   daily7d: DailyActivity[];
+  dailyHistory: DailyActivity[];
   displayModeOverride: DisplayMode | null;
   manualUpdatedAt: string | null;
   activePromo: ActivePromoView | null;

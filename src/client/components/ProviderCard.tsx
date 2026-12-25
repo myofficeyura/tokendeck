@@ -4,6 +4,7 @@ import {
   formatCountdown,
   formatCurrency,
   formatShortEndDate,
+  formatTokens,
   statusColorClasses,
 } from '../lib/format.js';
 
@@ -34,6 +35,9 @@ export function ProviderCard({
     provider.weekly.usedPercent === null ? null : Math.max(0, 100 - provider.weekly.usedPercent);
 
   const isClaudeAwaitingHook = !isDemo && provider.id === 'anthropic' && used5h === null;
+  const showGreenSync = provider.syncMode === 'auto_synced' || provider.syncLabel === 'Live';
+
+  const lifetimeBadge = `${formatTokens(provider.tokensLifetime.total)} tok · ${provider.sessionCountLifetime} sess`;
 
   return (
     <div
@@ -51,7 +55,12 @@ export function ProviderCard({
       {/* Top Row */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${colors.dot}`} aria-hidden="true" />
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              provider.status === 'unknown' && showGreenSync ? 'bg-[#34D399]' : colors.dot
+            }`}
+            aria-hidden="true"
+          />
           <h2 className="text-[16px] font-semibold tracking-tight text-zinc-50">
             {provider.name}
           </h2>
@@ -68,11 +77,7 @@ export function ProviderCard({
         <div className="flex shrink-0 items-center gap-2">
           <span
             className={`font-mono text-[10.5px] ${
-              provider.syncMode === 'auto_synced'
-                ? 'text-[#6EE7B7]'
-                : provider.syncLabel === 'Hook Ready'
-                  ? 'text-[#FDE68A]'
-                  : 'text-zinc-500'
+              showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-500'
             }`}
           >
             {provider.syncLabel}
@@ -81,7 +86,7 @@ export function ProviderCard({
         </div>
       </div>
 
-      {/* Main Content: ONLY Exact Remaining % & Clean Remaining Bar */}
+      {/* Main Content: Exact Remaining % & Clean Bar */}
       {hasSubQuotas ? (
         <div className="mt-4 space-y-4">
           {provider.subQuotas!.map((sub) => {
@@ -121,33 +126,46 @@ export function ProviderCard({
               </div>
             );
           })}
+          {/* Lifetime Tokens & Sessions bottom-right */}
+          <div className="flex justify-end border-t border-white/6 pt-2.5">
+            <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+              {lifetimeBadge}
+            </span>
+          </div>
         </div>
       ) : isClaudeAwaitingHook ? (
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="font-mono text-lg font-semibold text-zinc-200">
-              {provider.hookStatus?.installed ? 'Waiting for next prompt' : 'Live sync not connected'}
-            </p>
-            <p className="mt-0.5 text-xs text-zinc-500">
-              {provider.hookStatus?.installed
-                ? 'Send any prompt in Claude Code to update automatically.'
-                : 'Uses Claude Code’s official statusLine hook — zero cookies.'}
-            </p>
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="font-mono text-lg font-semibold text-zinc-200">
+                {provider.hookStatus?.installed ? 'Live sync active' : 'Live sync not connected'}
+              </p>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                {provider.hookStatus?.installed
+                  ? 'Exact % updates automatically on your next Claude Code prompt.'
+                  : 'Uses Claude Code’s official statusLine hook — zero cookies.'}
+              </p>
+            </div>
+            {!provider.hookStatus?.installed && (
+              <button
+                type="button"
+                disabled={installingHook}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInstallClaudeHook?.();
+                }}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-60"
+              >
+                <Plug className="h-3.5 w-3.5" />
+                <span>{installingHook ? 'Connecting…' : 'Enable Live Sync'}</span>
+              </button>
+            )}
           </div>
-          {!provider.hookStatus?.installed && (
-            <button
-              type="button"
-              disabled={installingHook}
-              onClick={(e) => {
-                e.stopPropagation();
-                onInstallClaudeHook?.();
-              }}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-60"
-            >
-              <Plug className="h-3.5 w-3.5" />
-              <span>{installingHook ? 'Connecting…' : 'Enable Live Sync'}</span>
-            </button>
-          )}
+          <div className="flex justify-end border-t border-white/6 pt-2.5">
+            <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+              {lifetimeBadge}
+            </span>
+          </div>
         </div>
       ) : (
         <div className="mt-4 space-y-2">
@@ -194,9 +212,14 @@ export function ProviderCard({
             />
           </div>
 
-          <p className="font-mono text-[11px] text-zinc-500 tabular-nums">
-            {provider.fiveHour.resetsAt ? formatCountdown(provider.fiveHour.resetsAt, nowMs) : 'Full capacity'}
-          </p>
+          <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-zinc-500 tabular-nums">
+            <span>
+              {provider.fiveHour.resetsAt
+                ? formatCountdown(provider.fiveHour.resetsAt, nowMs)
+                : 'Full capacity'}
+            </span>
+            <span>{lifetimeBadge}</span>
+          </div>
         </div>
       )}
     </div>

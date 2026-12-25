@@ -239,7 +239,7 @@ export default function App() {
       : detailSection === 'sync'
         ? 'Live Sync'
         : detailSection === 'activity'
-          ? '7-Day Activity'
+          ? 'Activity'
           : 'Plan & Credits'
     : null;
 

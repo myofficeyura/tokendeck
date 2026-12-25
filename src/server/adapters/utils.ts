@@ -33,9 +33,9 @@ export function createEmptyDaily7d(nowMs: number): DailyActivity[] {
 export function walkFilesByExt(
   rootDir: string,
   ext: string,
-  minMtimeMs: number,
-  maxDepth = 4,
-  maxFiles = 400,
+  minMtimeMs = 0,
+  maxDepth = 5,
+  maxFiles = 2000,
 ): string[] {
   const results: Array<{ file: string; mtimeMs: number }> = [];
   if (!rootDir) return [];
@@ -65,7 +65,7 @@ export function walkFilesByExt(
       } else if (entry.isFile() && entry.name.endsWith(ext)) {
         try {
           const st = fs.statSync(fullPath);
-          if (st.mtimeMs >= minMtimeMs) {
+          if (minMtimeMs <= 0 || st.mtimeMs >= minMtimeMs) {
             results.push({ file: fullPath, mtimeMs: st.mtimeMs });
           }
         } catch {
@@ -78,6 +78,12 @@ export function walkFilesByExt(
   visit(rootDir, 0);
   results.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return results.slice(0, maxFiles).map((r) => r.file);
+}
+
+export function buildSortedDailyHistory(dailyMap: Map<string, DailyActivity>): DailyActivity[] {
+  return [...dailyMap.values()]
+    .filter((d) => d.tokens > 0 || d.sessions > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export function safeReadTextLines(filePath: string, maxBytes = 24 * 1024 * 1024): string[] {

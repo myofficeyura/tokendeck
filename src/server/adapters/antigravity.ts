@@ -4,15 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
+  DailyActivity,
   LocalAdapterScanResult,
   ProviderAdapter,
   ProviderAdapterContext,
 } from '../../shared/types.js';
-import { emptyTokenBreakdown } from '../../shared/pricing.js';
+import { addTokenBreakdown, emptyTokenBreakdown } from '../../shared/pricing.js';
 import {
+  buildSortedDailyHistory,
   createEmptyDaily7d,
-  EIGHT_DAYS_MS,
   FIVE_HOURS_MS,
+  safeReadTextLines,
+  SEVEN_DAYS_MS,
   toLocalDateKey,
 } from './utils.js';
 
@@ -45,6 +48,73 @@ interface AntigravitySnapshotFile {
   claudeGpt?: { usedPercent?: number; resetsAt?: string | null };
   weeklyUsedPercent?: number | null;
   creditsUsd?: number | null;
+}
+
+interface TranscriptEvent {
+  ts: number;
+  model: string;
+  input: number;
+  cacheRead: number;
+  output: number;
+  total: number;
+}
+
+interface CachedTranscript {
+  mtimeMs: number;
+  size: number;
+  events: TranscriptEvent[];
+}
+
+const transcriptCache = new Map<string, CachedTranscript>();
+
+function parseTranscript(file: string): TranscriptEvent[] {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return [];
+  }
+  const cached = transcriptCache.get(file);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.events;
+  }
+
+  const lines = safeReadTextLines(file, 24 * 1024 * 1024);
+  const events: TranscriptEvent[] = [];
+  for (const line of lines) {
+    if (!line || !line.includes('"input_tokens"')) continue;
+    let o: {
+      created_at?: string;
+      model?: string;
+      input_tokens?: number;
+      cache_read_tokens?: number;
+      output_tokens?: number;
+    };
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const input = Math.max(0, o.input_tokens ?? 0);
+    const cacheRead = Math.max(0, o.cache_read_tokens ?? 0);
+    const output = Math.max(0, o.output_tokens ?? 0);
+    const total = input + cacheRead + output;
+    if (total === 0) continue;
+
+    const ts = o.created_at ? Date.parse(o.created_at) : st.mtimeMs;
+    if (!Number.isFinite(ts)) continue;
+    events.push({
+      ts,
+      model: o.model ?? 'gemini',
+      input,
+      cacheRead,
+      output,
+      total,
+    });
+  }
+
+  transcriptCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, events });
+  return events;
 }
 
 function fractionToUsedPercent(fraction: number | undefined): number | null {
@@ -116,7 +186,6 @@ async function fetchAgyUsage(): Promise<{
     }
 
     if (subQuotas.length === 0) return null;
-    // Keep stable order: Gemini first, then Claude/GPT
     subQuotas.sort((a, b) => (a.id === 'gemini' ? -1 : b.id === 'gemini' ? 1 : 0));
     return { subQuotas, maxWeeklyUsed, maxWeeklyReset };
   } catch {
@@ -143,58 +212,160 @@ export class AntigravityAdapter implements ProviderAdapter {
         : defaultPaths[0];
     const dirExists = fs.existsSync(baseDir);
 
-    const dailyMap = new Map(createEmptyDaily7d(ctx.nowMs).map((d) => [d.date, d]));
+    const daily7dMap = new Map(createEmptyDaily7d(ctx.nowMs).map((d) => [d.date, d]));
+    const historyMap = new Map<string, DailyActivity>();
+    const dailySessionSets = new Map<string, Set<string>>();
+    const allSessions7d = new Set<string>();
+    const allSessionsLifetime = new Set<string>();
+    const modelCounts = new Map<string, number>();
+
+    const tokens5h = emptyTokenBreakdown();
+    const tokens7d = emptyTokenBreakdown();
+    const tokensLifetime = emptyTokenBreakdown();
     const sparkline5h = new Array<number>(10).fill(0);
     const window5hStart = ctx.nowMs - FIVE_HOURS_MS;
+    const window7dStart = ctx.nowMs - SEVEN_DAYS_MS;
     const bucketMs = FIVE_HOURS_MS / 10;
 
     let itemsScanned = 0;
-    let sessionCount7d = 0;
     let lastActivityMs: number | null = null;
 
-    // Inspect local Antigravity conversation & brain activity by mtime (heatmap & sparkline only)
-    const activityDirs = [path.join(baseDir, 'conversations'), path.join(baseDir, 'brain')];
-    const seenIds = new Set<string>();
-    for (const subDir of activityDirs) {
+    // 1. Scan real Antigravity transcript.jsonl files inside brain/<conversation-id>/.system_generated/logs/
+    const brainDir = path.join(baseDir, 'brain');
+    if (fs.existsSync(brainDir)) {
       try {
-        if (!fs.existsSync(subDir)) continue;
-        const entries = fs.readdirSync(subDir, { withFileTypes: true });
-        for (const entry of entries) {
-          const fullPath = path.join(subDir, entry.name);
-          try {
-            const st = fs.statSync(fullPath);
-            itemsScanned++;
-            if (st.mtimeMs < ctx.nowMs - EIGHT_DAYS_MS) continue;
-            const idKey = entry.name.replace(/\.[^.]+$/, '');
-            if (seenIds.has(idKey)) continue;
-            seenIds.add(idKey);
+        for (const entry of fs.readdirSync(brainDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const convId = entry.name;
+          allSessionsLifetime.add(convId);
+          itemsScanned++;
 
-            const dateKey = toLocalDateKey(st.mtimeMs);
-            const day = dailyMap.get(dateKey);
-            if (day) {
-              day.sessions += 1;
-              sessionCount7d += 1;
+          const convFolder = path.join(brainDir, convId);
+          try {
+            const fst = fs.statSync(convFolder);
+            if (fst.mtimeMs >= window7dStart) allSessions7d.add(convId);
+            const fallbackKey = toLocalDateKey(fst.mtimeMs);
+            if (!dailySessionSets.has(fallbackKey)) dailySessionSets.set(fallbackKey, new Set());
+            dailySessionSets.get(fallbackKey)!.add(convId);
+            if (!historyMap.has(fallbackKey)) {
+              historyMap.set(fallbackKey, { date: fallbackKey, tokens: 0, sessions: 0, apiValueUsd: 0 });
             }
-            if (st.mtimeMs >= window5hStart && st.mtimeMs <= ctx.nowMs + 60_000) {
-              const idx = Math.min(9, Math.floor((st.mtimeMs - window5hStart) / bucketMs));
-              sparkline5h[idx] += 1;
-            }
-            if (lastActivityMs === null || st.mtimeMs > lastActivityMs) {
-              lastActivityMs = st.mtimeMs;
+            if (lastActivityMs === null || fst.mtimeMs > lastActivityMs) {
+              lastActivityMs = fst.mtimeMs;
             }
           } catch {
-            // Skip inaccessible entries
+            // Skip
+          }
+
+          const transcriptPath = path.join(convFolder, '.system_generated', 'logs', 'transcript.jsonl');
+          if (!fs.existsSync(transcriptPath)) continue;
+
+          const events = parseTranscript(transcriptPath);
+          for (const ev of events) {
+            const dateKey = toLocalDateKey(ev.ts);
+            let histDay = historyMap.get(dateKey);
+            if (!histDay) {
+              histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+              historyMap.set(dateKey, histDay);
+            }
+            histDay.tokens += ev.total;
+
+            if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
+            dailySessionSets.get(dateKey)!.add(convId);
+
+            addTokenBreakdown(tokensLifetime, {
+              input: ev.input,
+              cacheRead: ev.cacheRead,
+              output: ev.output,
+              cacheWrite: 0,
+              total: ev.total,
+            });
+            modelCounts.set(ev.model, (modelCounts.get(ev.model) ?? 0) + ev.total);
+
+            const day7 = daily7dMap.get(dateKey);
+            if (day7) day7.tokens += ev.total;
+
+            if (ev.ts >= window7dStart) {
+              allSessions7d.add(convId);
+              addTokenBreakdown(tokens7d, {
+                input: ev.input,
+                cacheRead: ev.cacheRead,
+                output: ev.output,
+                cacheWrite: 0,
+                total: ev.total,
+              });
+            }
+
+            if (ev.ts >= window5hStart) {
+              addTokenBreakdown(tokens5h, {
+                input: ev.input,
+                cacheRead: ev.cacheRead,
+                output: ev.output,
+                cacheWrite: 0,
+                total: ev.total,
+              });
+              if (ev.ts <= ctx.nowMs + 60_000) {
+                const idx = Math.min(9, Math.floor((ev.ts - window5hStart) / bucketMs));
+                sparkline5h[idx] += ev.total;
+              }
+            }
+
+            if (lastActivityMs === null || ev.ts > lastActivityMs) {
+              lastActivityMs = ev.ts;
+            }
           }
         }
       } catch {
-        // Skip inaccessible directories
+        // Ignore unreadable directories
       }
     }
 
-    // 1. Primary official source: `agy usage --json`
+    // Also include conversations/ IDs that may not have a brain folder
+    const convDir = path.join(baseDir, 'conversations');
+    if (fs.existsSync(convDir)) {
+      try {
+        for (const entry of fs.readdirSync(convDir, { withFileTypes: true })) {
+          const convId = entry.name.replace(/\.[^.]+$/, '');
+          if (!convId || allSessionsLifetime.has(convId)) continue;
+          allSessionsLifetime.add(convId);
+          itemsScanned++;
+          try {
+            const st = fs.statSync(path.join(convDir, entry.name));
+            const dateKey = toLocalDateKey(st.mtimeMs);
+            if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
+            dailySessionSets.get(dateKey)!.add(convId);
+            if (!historyMap.has(dateKey)) {
+              historyMap.set(dateKey, { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 });
+            }
+            if (st.mtimeMs >= window7dStart) allSessions7d.add(convId);
+          } catch {
+            // Skip
+          }
+        }
+      } catch {
+        // Skip
+      }
+    }
+
+    for (const [dateKey, day] of historyMap.entries()) {
+      day.sessions = dailySessionSets.get(dateKey)?.size ?? 0;
+    }
+    for (const [dateKey, day] of daily7dMap.entries()) {
+      day.sessions = dailySessionSets.get(dateKey)?.size ?? 0;
+    }
+
+    let topModel: string | null = null;
+    let topModelTokens = 0;
+    for (const [model, count] of modelCounts.entries()) {
+      if (count > topModelTokens) {
+        topModel = model;
+        topModelTokens = count;
+      }
+    }
+
+    // 2. Official live quota source: `agy usage --json`
     const agyLive = await fetchAgyUsage();
 
-    // 2. Optional user-supplied local JSON snapshot fallback
     const snapshotCandidates = [
       ...(ctx.customPath && ctx.customPath.endsWith('.json') ? [ctx.customPath] : []),
       path.join(baseDir, 'quota_snapshot.json'),
@@ -279,11 +450,13 @@ export class AntigravityAdapter implements ProviderAdapter {
       pathsChecked,
       matchedPath: dirExists ? baseDir : agyLive ? 'agy usage --json' : null,
       filesScanned: itemsScanned,
-      sessionCount7d,
+      sessionCount7d: allSessions7d.size,
+      sessionCountLifetime: allSessionsLifetime.size,
       lastActivityAt: lastActivityMs !== null ? new Date(lastActivityMs).toISOString() : null,
       planType: null,
-      tokens5h: emptyTokenBreakdown(),
-      tokens7d: emptyTokenBreakdown(),
+      tokens5h,
+      tokens7d,
+      tokensLifetime,
       apiValue5hUsd: 0,
       apiValue7dUsd: 0,
       sparkline5h,
@@ -293,13 +466,14 @@ export class AntigravityAdapter implements ProviderAdapter {
       exactWeekly,
       exactCredits,
       exactSubQuotas,
-      daily7d: [...dailyMap.values()],
-      topModel: null,
+      daily7d: [...daily7dMap.values()],
+      dailyHistory: buildSortedDailyHistory(historyMap),
+      topModel,
       note: agyLive
-        ? 'Exact 5h & weekly sub-quotas auto-synced via official `agy usage --json` CLI.'
+        ? 'Exact 5h & weekly % left auto-synced from the official `agy usage --json` CLI; tokens & sessions from ~/.gemini/antigravity.'
         : snapshot
           ? 'Loaded dual sub-quotas from local Antigravity quota snapshot.'
-          : 'Install/sign into the official Antigravity CLI (`agy`) for automatic live quota sync.',
+          : 'Install and sign into the official Antigravity CLI (`agy`) for live automatic quota sync.',
     };
   }
 }

@@ -49,8 +49,9 @@ npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open
 
 ## Design & Features
 
-- **Calm Home Screen** — Three clickable cards showing only exact **`% left`**, remaining bar, reset timer, and weekly `% left`.
-- **Phone-Settings Drill-Down** — Tap any agent to slide into **Live Sync & Calibrate**, **7-Day Activity**, and **Plan & Credits** with clean `← Back` navigation.
+- **Calm Home Screen** — Three clickable cards showing exact **`% left`**, remaining bar, reset timer, weekly `% left`, and lifetime **tokens · sessions** tucked neatly in the bottom-right corner.
+- **Phone-Settings Drill-Down** — Tap any agent to slide into **Live Sync & Calibrate**, **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions), and **Plan & Credits** with clean `← Back` navigation.
+- **1:1 Share Card Default** — Exports crisp `1080×1080` square PNG cards (plus `1200×630` landscape) featuring **total lifetime tokens & sessions** across every agent alongside exact `% left`.
 - **Date-Aware 2x Promo Tracking** — Shows Claude's Holiday 2x Promo through Jan 3, 2027 4:00 PM PT and reverts automatically after expiry.
 - **Privacy Shield, Alerts & Shareable PNG Card** — Blur balances in one click, get notified before credit overflow or on resets, and export clean `1200×630` / `1080×1080` PNG cards.
 - **100% Local & Private** — Strictly bound to `127.0.0.1`. Zero logins, zero cookies, zero cloud telemetry.

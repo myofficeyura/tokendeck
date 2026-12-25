@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
+  DailyActivity,
   LocalAdapterScanResult,
   ProviderAdapter,
   ProviderAdapterContext,
@@ -13,11 +14,12 @@ import {
   estimateApiCostUsd,
 } from '../../shared/pricing.js';
 import {
+  buildSortedDailyHistory,
   computeSparklineAndBurn,
   createEmptyDaily7d,
-  EIGHT_DAYS_MS,
   FIVE_HOURS_MS,
   safeReadTextLines,
+  SEVEN_DAYS_MS,
   toLocalDateKey,
   walkFilesByExt,
 } from './utils.js';
@@ -29,11 +31,152 @@ interface CodexRateLimits {
   plan_type?: string | null;
 }
 
+interface CodexEvent {
+  ts: number;
+  model: string;
+  sessionId: string;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  total: number;
+}
+
+interface CachedCodexFile {
+  mtimeMs: number;
+  size: number;
+  sessionId: string;
+  events: CodexEvent[];
+  latestRateLimitsTs: number;
+  latestRateLimits: CodexRateLimits | null;
+  firstTs: number | null;
+}
+
+const fileCache = new Map<string, CachedCodexFile>();
+
+function parseCodexFile(file: string): CachedCodexFile {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return {
+      mtimeMs: 0,
+      size: 0,
+      sessionId: path.basename(file, '.jsonl'),
+      events: [],
+      latestRateLimitsTs: -1,
+      latestRateLimits: null,
+      firstTs: null,
+    };
+  }
+  const cached = fileCache.get(file);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached;
+  }
+
+  const sessionId = path.basename(file, '.jsonl');
+  const lines = safeReadTextLines(file, 32 * 1024 * 1024);
+  const events: CodexEvent[] = [];
+  let currentModel = 'codex-default';
+  let fileSawTokenCount = false;
+  let latestRateLimitsTs = -1;
+  let latestRateLimits: CodexRateLimits | null = null;
+  let firstTs: number | null = null;
+
+  const pushUsage = (
+    ts: number,
+    model: string,
+    raw: Record<string, number>,
+  ) => {
+    const totalInput = Math.max(0, raw.input_tokens ?? 0);
+    const cacheRead = Math.min(totalInput, Math.max(0, raw.cached_input_tokens ?? 0));
+    const cacheWrite = Math.max(0, raw.cache_write_input_tokens ?? 0);
+    const uncachedInput = Math.max(0, totalInput - cacheRead);
+    const output = Math.max(0, raw.output_tokens ?? 0);
+    const total = Math.max(0, raw.total_tokens ?? uncachedInput + cacheRead + cacheWrite + output);
+    if (total === 0) return;
+
+    events.push({
+      ts,
+      model,
+      sessionId,
+      input: uncachedInput,
+      cacheRead,
+      cacheWrite,
+      output,
+      total,
+    });
+  };
+
+  for (const line of lines) {
+    if (!line) continue;
+    if (
+      !line.includes('"turn_context"') &&
+      !line.includes('"token_count"') &&
+      !line.includes('"token_usage_record"')
+    ) {
+      continue;
+    }
+    let obj: {
+      type?: string;
+      timestamp?: string;
+      payload?: {
+        type?: string;
+        model?: string;
+        info?: { last_token_usage?: Record<string, number> };
+        usage?: Record<string, number>;
+        rate_limits?: CodexRateLimits | null;
+      };
+    };
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    const p = obj.payload;
+    if (!p) continue;
+    if (obj.type === 'turn_context' && typeof p.model === 'string') {
+      currentModel = p.model;
+      continue;
+    }
+
+    const ts = obj.timestamp ? Date.parse(obj.timestamp) : NaN;
+    if (!Number.isFinite(ts)) continue;
+    if (firstTs === null || ts < firstTs) firstTs = ts;
+
+    if (obj.type === 'event_msg' && p.type === 'token_count') {
+      if (p.rate_limits && ts >= latestRateLimitsTs) {
+        latestRateLimitsTs = ts;
+        latestRateLimits = p.rate_limits;
+      }
+      if (p.info?.last_token_usage) {
+        fileSawTokenCount = true;
+        pushUsage(ts, currentModel, p.info.last_token_usage);
+      }
+    } else if (obj.type === 'token_usage_record' && !fileSawTokenCount && p.usage) {
+      pushUsage(ts, typeof p.model === 'string' ? p.model : currentModel, p.usage);
+    }
+  }
+
+  const parsed: CachedCodexFile = {
+    mtimeMs: st.mtimeMs,
+    size: st.size,
+    sessionId,
+    events,
+    latestRateLimitsTs,
+    latestRateLimits,
+    firstTs: firstTs ?? st.mtimeMs,
+  };
+  fileCache.set(file, parsed);
+  return parsed;
+}
+
 export class CodexAdapter implements ProviderAdapter {
   readonly id = 'openai' as const;
   readonly displayName = 'Codex';
   readonly poolType = 'shared' as const;
-  readonly syncCapability = 'hybrid' as const;
+  readonly syncCapability = 'auto' as const;
 
   getDefaultPaths(): string[] {
     const base = path.join(os.homedir(), '.codex');
@@ -50,18 +193,20 @@ export class CodexAdapter implements ProviderAdapter {
     for (const root of scanRoots) {
       if (fs.existsSync(root)) {
         if (!matchedPath) matchedPath = root;
-        const found = walkFilesByExt(root, '.jsonl', ctx.nowMs - EIGHT_DAYS_MS, 5, 250);
-        files.push(...found);
+        files.push(...walkFilesByExt(root, '.jsonl', 0, 5, 1500));
       }
     }
 
-    const dailyMap = new Map(createEmptyDaily7d(ctx.nowMs).map((d) => [d.date, d]));
+    const daily7dMap = new Map(createEmptyDaily7d(ctx.nowMs).map((d) => [d.date, d]));
+    const historyMap = new Map<string, DailyActivity>();
     const dailySessionSets = new Map<string, Set<string>>();
     const allSessions7d = new Set<string>();
+    const allSessionsLifetime = new Set<string>();
     const modelCounts = new Map<string, number>();
 
     const tokens5h = emptyTokenBreakdown();
     const tokens7d = emptyTokenBreakdown();
+    const tokensLifetime = emptyTokenBreakdown();
     let apiValue5hUsd = 0;
     let apiValue7dUsd = 0;
     const events5h: Array<{ ts: number; tokens: number }> = [];
@@ -70,127 +215,82 @@ export class CodexAdapter implements ProviderAdapter {
     let latestRateLimitsTs = -1;
     let latestRateLimits: CodexRateLimits | null = null;
     const window5hStart = ctx.nowMs - FIVE_HOURS_MS;
+    const window7dStart = ctx.nowMs - SEVEN_DAYS_MS;
 
     for (const file of files) {
-      const sessionId = path.basename(file, '.jsonl');
-      const lines = safeReadTextLines(file);
-      let currentModel = 'codex-default';
-      let fileSawTokenCount = false;
+      const parsed = parseCodexFile(file);
 
-      const recordUsage = (
-        ts: number,
-        model: string,
-        raw: {
-          input_tokens?: number;
-          cached_input_tokens?: number;
-          cache_write_input_tokens?: number;
-          output_tokens?: number;
-          reasoning_output_tokens?: number;
-          total_tokens?: number;
-        },
-      ) => {
-        const totalInput = Math.max(0, raw.input_tokens ?? 0);
-        const cacheRead = Math.min(totalInput, Math.max(0, raw.cached_input_tokens ?? 0));
-        const cacheWrite = Math.max(0, raw.cache_write_input_tokens ?? 0);
-        const uncachedInput = Math.max(0, totalInput - cacheRead);
-        const output = Math.max(0, raw.output_tokens ?? 0);
-        const total = Math.max(0, raw.total_tokens ?? uncachedInput + cacheRead + cacheWrite + output);
-        if (total === 0) return;
+      if (parsed.latestRateLimits && parsed.latestRateLimitsTs >= latestRateLimitsTs) {
+        latestRateLimitsTs = parsed.latestRateLimitsTs;
+        latestRateLimits = parsed.latestRateLimits;
+      }
 
+      // Count every session file even if token usage wasn't emitted
+      allSessionsLifetime.add(parsed.sessionId);
+      if (parsed.firstTs !== null) {
+        const startKey = toLocalDateKey(parsed.firstTs);
+        if (!dailySessionSets.has(startKey)) dailySessionSets.set(startKey, new Set());
+        dailySessionSets.get(startKey)!.add(parsed.sessionId);
+        if (!historyMap.has(startKey)) {
+          historyMap.set(startKey, { date: startKey, tokens: 0, sessions: 0, apiValueUsd: 0 });
+        }
+        if (parsed.firstTs >= window7dStart) {
+          allSessions7d.add(parsed.sessionId);
+        }
+      }
+
+      for (const ev of parsed.events) {
         const breakdown = {
-          input: uncachedInput,
-          output,
-          cacheRead,
-          cacheWrite,
-          total,
+          input: ev.input,
+          output: ev.output,
+          cacheRead: ev.cacheRead,
+          cacheWrite: ev.cacheWrite,
+          total: ev.total,
         };
-        const cost = estimateApiCostUsd(breakdown, model, this.id, ctx.pricing);
+        const cost = estimateApiCostUsd(breakdown, ev.model, this.id, ctx.pricing);
+        const dateKey = toLocalDateKey(ev.ts);
 
-        const dateKey = toLocalDateKey(ts);
-        const day = dailyMap.get(dateKey);
-        if (day) {
-          day.tokens += total;
-          day.apiValueUsd = Number((day.apiValueUsd + cost).toFixed(4));
-          if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
-          dailySessionSets.get(dateKey)!.add(sessionId);
-          allSessions7d.add(sessionId);
+        let histDay = historyMap.get(dateKey);
+        if (!histDay) {
+          histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+          historyMap.set(dateKey, histDay);
+        }
+        histDay.tokens += ev.total;
+        histDay.apiValueUsd = Number((histDay.apiValueUsd + cost).toFixed(4));
 
+        if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
+        dailySessionSets.get(dateKey)!.add(ev.sessionId);
+        addTokenBreakdown(tokensLifetime, breakdown);
+        modelCounts.set(ev.model, (modelCounts.get(ev.model) ?? 0) + ev.total);
+
+        const day7 = daily7dMap.get(dateKey);
+        if (day7) {
+          day7.tokens += ev.total;
+          day7.apiValueUsd = Number((day7.apiValueUsd + cost).toFixed(4));
+        }
+
+        if (ev.ts >= window7dStart) {
+          allSessions7d.add(ev.sessionId);
           addTokenBreakdown(tokens7d, breakdown);
           apiValue7dUsd += cost;
-          modelCounts.set(model, (modelCounts.get(model) ?? 0) + total);
         }
 
-        if (ts >= window5hStart) {
+        if (ev.ts >= window5hStart) {
           addTokenBreakdown(tokens5h, breakdown);
           apiValue5hUsd += cost;
-          events5h.push({ ts, tokens: total });
+          events5h.push({ ts: ev.ts, tokens: ev.total });
         }
 
-        if (lastActivityMs === null || ts > lastActivityMs) {
-          lastActivityMs = ts;
-        }
-      };
-
-      for (const line of lines) {
-        if (!line) continue;
-        if (
-          !line.includes('"turn_context"') &&
-          !line.includes('"token_count"') &&
-          !line.includes('"token_usage_record"')
-        ) {
-          continue;
-        }
-
-        let obj: {
-          type?: string;
-          timestamp?: string;
-          payload?: {
-            type?: string;
-            model?: string;
-            info?: {
-              last_token_usage?: Record<string, number>;
-            };
-            usage?: Record<string, number>;
-            rate_limits?: CodexRateLimits | null;
-          };
-        };
-        try {
-          obj = JSON.parse(line);
-        } catch {
-          continue;
-        }
-
-        const p = obj.payload;
-        if (!p) continue;
-        if (obj.type === 'turn_context' && typeof p.model === 'string') {
-          currentModel = p.model;
-          continue;
-        }
-
-        const ts = obj.timestamp ? Date.parse(obj.timestamp) : NaN;
-        if (!Number.isFinite(ts)) continue;
-
-        if (obj.type === 'event_msg' && p.type === 'token_count') {
-          if (p.rate_limits && ts >= latestRateLimitsTs) {
-            latestRateLimitsTs = ts;
-            latestRateLimits = p.rate_limits;
-          }
-          if (ts >= ctx.nowMs - EIGHT_DAYS_MS && p.info?.last_token_usage) {
-            fileSawTokenCount = true;
-            recordUsage(ts, currentModel, p.info.last_token_usage);
-          }
-        } else if (
-          obj.type === 'token_usage_record' &&
-          !fileSawTokenCount &&
-          ts >= ctx.nowMs - EIGHT_DAYS_MS &&
-          p.usage
-        ) {
-          recordUsage(ts, typeof p.model === 'string' ? p.model : currentModel, p.usage);
+        if (lastActivityMs === null || ev.ts > lastActivityMs) {
+          lastActivityMs = ev.ts;
         }
       }
     }
 
-    for (const [dateKey, day] of dailyMap.entries()) {
+    for (const [dateKey, day] of historyMap.entries()) {
+      day.sessions = dailySessionSets.get(dateKey)?.size ?? 0;
+    }
+    for (const [dateKey, day] of daily7dMap.entries()) {
       day.sessions = dailySessionSets.get(dateKey)?.size ?? 0;
     }
 
@@ -208,7 +308,6 @@ export class CodexAdapter implements ProviderAdapter {
       }
     }
 
-    // Parse exact rate_limits if present
     let exactFiveHour: QuotaWindowState | null = null;
     let exactWeekly: QuotaWindowState | null = null;
     let exactCredits: { balanceUsd: number | null; hasCredits: boolean } | null = null;
@@ -270,10 +369,12 @@ export class CodexAdapter implements ProviderAdapter {
       matchedPath,
       filesScanned: files.length,
       sessionCount7d: allSessions7d.size,
+      sessionCountLifetime: allSessionsLifetime.size,
       lastActivityAt: lastActivityMs !== null ? new Date(lastActivityMs).toISOString() : null,
       planType,
       tokens5h,
       tokens7d,
+      tokensLifetime,
       apiValue5hUsd: Number(apiValue5hUsd.toFixed(2)),
       apiValue7dUsd: Number(apiValue7dUsd.toFixed(2)),
       sparkline5h,
@@ -283,7 +384,8 @@ export class CodexAdapter implements ProviderAdapter {
       exactWeekly,
       exactCredits,
       exactSubQuotas: null,
-      daily7d: [...dailyMap.values()],
+      daily7d: [...daily7dMap.values()],
+      dailyHistory: buildSortedDailyHistory(historyMap),
       topModel,
       note: hasExactQuota
         ? 'Exact 5h & weekly limits auto-synced from local Codex rollout logs.'

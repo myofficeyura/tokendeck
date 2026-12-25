@@ -239,8 +239,8 @@ export function mergeProvider(
     syncMode = 'auto_synced';
     syncLabel = 'Auto-Synced';
   } else if (scan.providerId === 'anthropic' && hookStatus?.installed) {
-    syncMode = 'local_manual';
-    syncLabel = 'Hook Ready';
+    syncMode = 'auto_synced';
+    syncLabel = 'Live';
   } else if (scan.detected) {
     syncMode = 'local_manual';
     syncLabel = 'Local + Manual';
@@ -269,6 +269,7 @@ export function mergeProvider(
     matchedPath: scan.matchedPath,
     filesScanned: scan.filesScanned,
     sessionCount7d: scan.sessionCount7d,
+    sessionCountLifetime: scan.sessionCountLifetime,
     lastActivityAt: scan.lastActivityAt,
     fiveHour: {
       usedPercent: finalFiveHourPct === null ? null : Math.round(finalFiveHourPct),
@@ -293,6 +294,7 @@ export function mergeProvider(
     subQuotas,
     tokens5h: scan.tokens5h,
     tokens7d: scan.tokens7d,
+    tokensLifetime: scan.tokensLifetime,
     apiValue7dUsd: scan.apiValue7dUsd,
     monthlySubUsd,
     estimatedSavingsMonthlyUsd,
@@ -307,6 +309,7 @@ export function mergeProvider(
     status,
     topModel: scan.topModel,
     daily7d: scan.daily7d,
+    dailyHistory: scan.dailyHistory,
     displayModeOverride: manual.displayModeOverride ?? null,
     manualUpdatedAt: manual.updatedAt ?? null,
     activePromo,

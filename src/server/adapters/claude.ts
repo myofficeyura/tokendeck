@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
+  DailyActivity,
   LocalAdapterScanResult,
   ProviderAdapter,
   ProviderAdapterContext,
@@ -14,11 +15,12 @@ import {
 } from '../../shared/pricing.js';
 import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import {
+  buildSortedDailyHistory,
   computeSparklineAndBurn,
   createEmptyDaily7d,
-  EIGHT_DAYS_MS,
   FIVE_HOURS_MS,
   safeReadTextLines,
+  SEVEN_DAYS_MS,
   toLocalDateKey,
   walkFilesByExt,
 } from './utils.js';
@@ -32,6 +34,93 @@ interface ParsedTurn {
   cacheRead: number;
   cacheWrite: number;
   total: number;
+}
+
+interface CachedClaudeFile {
+  mtimeMs: number;
+  size: number;
+  turns: ParsedTurn[];
+}
+
+const fileCache = new Map<string, CachedClaudeFile>();
+
+function parseClaudeFile(file: string): ParsedTurn[] {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return [];
+  }
+  const cached = fileCache.get(file);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.turns;
+  }
+
+  const fallbackSession = path.basename(file, '.jsonl');
+  const lines = safeReadTextLines(file, 32 * 1024 * 1024);
+  const dedupedByMsgId = new Map<string, ParsedTurn>();
+  const unkeyed: ParsedTurn[] = [];
+
+  for (const line of lines) {
+    if (!line || !line.includes('"usage"')) continue;
+    let obj: {
+      type?: string;
+      timestamp?: string;
+      sessionId?: string;
+      message?: {
+        id?: string;
+        model?: string;
+        usage?: {
+          input_tokens?: number;
+          output_tokens?: number;
+          cache_read_input_tokens?: number;
+          cache_creation_input_tokens?: number;
+        };
+      };
+    };
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    if (obj.type !== 'assistant' || !obj.message?.usage) continue;
+    const ts = obj.timestamp ? Date.parse(obj.timestamp) : NaN;
+    if (!Number.isFinite(ts)) continue;
+
+    const u = obj.message.usage;
+    const input = Math.max(0, u.input_tokens ?? 0);
+    const output = Math.max(0, u.output_tokens ?? 0);
+    const cacheRead = Math.max(0, u.cache_read_input_tokens ?? 0);
+    const cacheWrite = Math.max(0, u.cache_creation_input_tokens ?? 0);
+    const total = input + output + cacheRead + cacheWrite;
+    if (total === 0) continue;
+
+    const turn: ParsedTurn = {
+      ts,
+      model: obj.message.model ?? 'claude-sonnet',
+      sessionId: obj.sessionId ?? fallbackSession,
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      total,
+    };
+
+    const msgId = obj.message.id;
+    if (msgId) {
+      const prev = dedupedByMsgId.get(msgId);
+      if (!prev || turn.output > prev.output || (turn.output === prev.output && turn.ts >= prev.ts)) {
+        dedupedByMsgId.set(msgId, turn);
+      }
+    } else {
+      unkeyed.push(turn);
+    }
+  }
+
+  const turns = [...dedupedByMsgId.values(), ...unkeyed];
+  fileCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, turns });
+  return turns;
 }
 
 export class ClaudeAdapter implements ProviderAdapter {
@@ -50,130 +139,85 @@ export class ClaudeAdapter implements ProviderAdapter {
     const targetDir = ctx.customPath || defaultPaths[0];
     const dirExists = fs.existsSync(targetDir);
 
-    const files = dirExists
-      ? walkFilesByExt(targetDir, '.jsonl', ctx.nowMs - EIGHT_DAYS_MS, 4, 300)
-      : [];
+    const files = dirExists ? walkFilesByExt(targetDir, '.jsonl', 0, 5, 1500) : [];
 
-    const dedupedByMsgId = new Map<string, ParsedTurn>();
-    const unkeyedTurns: ParsedTurn[] = [];
-    const dailyMap = new Map(createEmptyDaily7d(ctx.nowMs).map((d) => [d.date, d]));
+    const daily7dMap = new Map(createEmptyDaily7d(ctx.nowMs).map((d) => [d.date, d]));
+    const historyMap = new Map<string, DailyActivity>();
     const dailySessionSets = new Map<string, Set<string>>();
     const allSessions7d = new Set<string>();
+    const allSessionsLifetime = new Set<string>();
     const modelCounts = new Map<string, number>();
-
-    let lastActivityMs: number | null = null;
-
-    for (const file of files) {
-      const fallbackSession = path.basename(file, '.jsonl');
-      const lines = safeReadTextLines(file);
-
-      for (const line of lines) {
-        if (!line || !line.includes('"usage"')) continue;
-        let obj: {
-          type?: string;
-          timestamp?: string;
-          sessionId?: string;
-          message?: {
-            id?: string;
-            model?: string;
-            usage?: {
-              input_tokens?: number;
-              output_tokens?: number;
-              cache_read_input_tokens?: number;
-              cache_creation_input_tokens?: number;
-            };
-          };
-        };
-        try {
-          obj = JSON.parse(line);
-        } catch {
-          continue;
-        }
-
-        if (obj.type !== 'assistant' || !obj.message?.usage) continue;
-        const ts = obj.timestamp ? Date.parse(obj.timestamp) : NaN;
-        if (!Number.isFinite(ts) || ts < ctx.nowMs - EIGHT_DAYS_MS) continue;
-
-        const u = obj.message.usage;
-        const input = Math.max(0, u.input_tokens ?? 0);
-        const output = Math.max(0, u.output_tokens ?? 0);
-        const cacheRead = Math.max(0, u.cache_read_input_tokens ?? 0);
-        const cacheWrite = Math.max(0, u.cache_creation_input_tokens ?? 0);
-        const total = input + output + cacheRead + cacheWrite;
-        if (total === 0) continue;
-
-        const turn: ParsedTurn = {
-          ts,
-          model: obj.message.model ?? 'claude-sonnet',
-          sessionId: obj.sessionId ?? fallbackSession,
-          input,
-          output,
-          cacheRead,
-          cacheWrite,
-          total,
-        };
-
-        const msgId = obj.message.id;
-        if (msgId) {
-          const prev = dedupedByMsgId.get(msgId);
-          if (!prev || turn.output > prev.output || (turn.output === prev.output && turn.ts >= prev.ts)) {
-            dedupedByMsgId.set(msgId, turn);
-          }
-        } else {
-          unkeyedTurns.push(turn);
-        }
-      }
-    }
 
     const tokens5h = emptyTokenBreakdown();
     const tokens7d = emptyTokenBreakdown();
+    const tokensLifetime = emptyTokenBreakdown();
     let apiValue5hUsd = 0;
     let apiValue7dUsd = 0;
     const events5h: Array<{ ts: number; tokens: number }> = [];
 
-    const allTurns = [...dedupedByMsgId.values(), ...unkeyedTurns];
+    let lastActivityMs: number | null = null;
     const window5hStart = ctx.nowMs - FIVE_HOURS_MS;
+    const window7dStart = ctx.nowMs - SEVEN_DAYS_MS;
 
-    for (const turn of allTurns) {
-      const dateKey = toLocalDateKey(turn.ts);
-      const dayBucket = dailyMap.get(dateKey);
-      const cost = estimateApiCostUsd(
-        {
-          input: turn.input,
-          output: turn.output,
-          cacheRead: turn.cacheRead,
-          cacheWrite: turn.cacheWrite,
-          total: turn.total,
-        },
-        turn.model,
-        this.id,
-        ctx.pricing,
-      );
+    for (const file of files) {
+      const turns = parseClaudeFile(file);
+      for (const turn of turns) {
+        const dateKey = toLocalDateKey(turn.ts);
+        const cost = estimateApiCostUsd(
+          {
+            input: turn.input,
+            output: turn.output,
+            cacheRead: turn.cacheRead,
+            cacheWrite: turn.cacheWrite,
+            total: turn.total,
+          },
+          turn.model,
+          this.id,
+          ctx.pricing,
+        );
 
-      if (dayBucket) {
-        dayBucket.tokens += turn.total;
-        dayBucket.apiValueUsd = Number((dayBucket.apiValueUsd + cost).toFixed(4));
+        let histDay = historyMap.get(dateKey);
+        if (!histDay) {
+          histDay = { date: dateKey, tokens: 0, sessions: 0, apiValueUsd: 0 };
+          historyMap.set(dateKey, histDay);
+        }
+        histDay.tokens += turn.total;
+        histDay.apiValueUsd = Number((histDay.apiValueUsd + cost).toFixed(4));
+
         if (!dailySessionSets.has(dateKey)) dailySessionSets.set(dateKey, new Set());
         dailySessionSets.get(dateKey)!.add(turn.sessionId);
-        allSessions7d.add(turn.sessionId);
-
-        addTokenBreakdown(tokens7d, turn);
-        apiValue7dUsd += cost;
+        allSessionsLifetime.add(turn.sessionId);
+        addTokenBreakdown(tokensLifetime, turn);
         modelCounts.set(turn.model, (modelCounts.get(turn.model) ?? 0) + turn.total);
-      }
 
-      if (turn.ts >= window5hStart) {
-        addTokenBreakdown(tokens5h, turn);
-        apiValue5hUsd += cost;
-        events5h.push({ ts: turn.ts, tokens: turn.total });
-      }
+        const day7 = daily7dMap.get(dateKey);
+        if (day7) {
+          day7.tokens += turn.total;
+          day7.apiValueUsd = Number((day7.apiValueUsd + cost).toFixed(4));
+        }
 
-      if (lastActivityMs === null || turn.ts > lastActivityMs) {
-        lastActivityMs = turn.ts;
+        if (turn.ts >= window7dStart) {
+          allSessions7d.add(turn.sessionId);
+          addTokenBreakdown(tokens7d, turn);
+          apiValue7dUsd += cost;
+        }
+
+        if (turn.ts >= window5hStart) {
+          addTokenBreakdown(tokens5h, turn);
+          apiValue5hUsd += cost;
+          events5h.push({ ts: turn.ts, tokens: turn.total });
+        }
+
+        if (lastActivityMs === null || turn.ts > lastActivityMs) {
+          lastActivityMs = turn.ts;
+        }
       }
     }
 
-    for (const [dateKey, day] of dailyMap.entries()) {
+    for (const [dateKey, day] of historyMap.entries()) {
+      day.sessions = dailySessionSets.get(dateKey)?.size ?? 0;
+    }
+    for (const [dateKey, day] of daily7dMap.entries()) {
       day.sessions = dailySessionSets.get(dateKey)?.size ?? 0;
     }
 
@@ -191,7 +235,6 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
 
-    // Read exact live rate_limits written by the official Claude Code statusLine hook
     const live = readClaudeLiveQuota();
     const hookStatus = getClaudeHookStatus();
     let exactFiveHour: QuotaWindowState | null = null;
@@ -221,7 +264,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       };
     }
 
-    const detected = (dirExists && (files.length > 0 || allTurns.length > 0)) || exactFiveHour !== null;
+    const detected = (dirExists && files.length > 0) || exactFiveHour !== null;
     const hasExactQuota = exactFiveHour !== null;
     const estimatedWindowResetsAt =
       oldestIn5hMs !== null ? new Date(oldestIn5hMs + FIVE_HOURS_MS).toISOString() : null;
@@ -229,15 +272,17 @@ export class ClaudeAdapter implements ProviderAdapter {
     return {
       providerId: this.id,
       detected,
-      syncCapability: hasExactQuota ? 'auto' : 'hybrid',
+      syncCapability: hasExactQuota || hookStatus.installed ? 'auto' : 'hybrid',
       pathsChecked,
       matchedPath: dirExists ? targetDir : null,
       filesScanned: files.length,
       sessionCount7d: allSessions7d.size,
+      sessionCountLifetime: allSessionsLifetime.size,
       lastActivityAt: lastActivityMs !== null ? new Date(lastActivityMs).toISOString() : null,
       planType: null,
       tokens5h,
       tokens7d,
+      tokensLifetime,
       apiValue5hUsd: Number(apiValue5hUsd.toFixed(2)),
       apiValue7dUsd: Number(apiValue7dUsd.toFixed(2)),
       sparkline5h,
@@ -247,14 +292,15 @@ export class ClaudeAdapter implements ProviderAdapter {
       exactWeekly,
       exactCredits: null,
       exactSubQuotas: null,
-      daily7d: [...dailyMap.values()],
+      daily7d: [...daily7dMap.values()],
+      dailyHistory: buildSortedDailyHistory(historyMap),
       topModel,
       note: hasExactQuota
         ? 'Exact 5h & weekly limits auto-synced from official Claude Code statusLine hook.'
         : hookStatus.installed
-          ? 'Official Claude Code hook installed — exact % updates automatically on your next Claude Code prompt.'
+          ? 'Official Claude Code hook active — exact limits update automatically on every Claude Code prompt.'
           : detected
-            ? 'Token history read from ~/.claude/projects. Enable the official Claude Code hook for exact live %.'
+            ? 'Token history scanned from ~/.claude/projects. Enable the official Claude Code hook for automatic live limits.'
             : 'No local Claude Code logs found at ~/.claude/projects.',
     };
   }
