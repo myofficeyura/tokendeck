@@ -1,4 +1,4 @@
-import { SlidersHorizontal } from 'lucide-react';
+import { Plug, SlidersHorizontal } from 'lucide-react';
 import type { ProviderId, ProviderView, RoutingRecommendation } from '../../shared/types.js';
 import {
   formatCountdown,
@@ -11,23 +11,27 @@ interface SimpleDashboardProps {
   providers: ProviderView[];
   routing: RoutingRecommendation[];
   privacyShield: boolean;
+  isDemo: boolean;
   nowMs: number;
+  installingHook?: boolean;
   onSync: (provider: ProviderView) => void;
   onQuickPercent: (providerId: ProviderId, usedPercent: number) => void;
+  onInstallClaudeHook?: () => void;
 }
-
-const QUICK_STEPS = [0, 50, 85, 100];
 
 export function SimpleDashboard({
   providers,
   routing,
   privacyShield,
+  isDemo,
   nowMs,
+  installingHook,
   onSync,
   onQuickPercent,
+  onInstallClaudeHook,
 }: SimpleDashboardProps) {
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6 pt-4">
       {/* Quiet 1-line "Use now" routing strip */}
       <div className="flex flex-wrap items-center justify-center gap-2">
         {routing.map((item) => {
@@ -45,13 +49,14 @@ export function SimpleDashboard({
         })}
       </div>
 
-      {/* Ultra-clean 2x2 numbers-only grid */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {/* Ultra-clean 3-column numbers-only grid */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {providers.map((p) => {
           const colors = statusColorClasses(p.status);
           const hasSubs = Array.isArray(p.subQuotas) && p.subQuotas.length > 0;
-          const usedPct = p.fiveHour.usedPercent ?? 0;
-          const leftPct = Math.max(0, 100 - usedPct);
+          const usedPct = p.fiveHour.usedPercent;
+          const leftPct = usedPct === null ? null : Math.max(0, 100 - usedPct);
+          const isClaudeAwaitingHook = !isDemo && p.id === 'anthropic' && usedPct === null;
 
           return (
             <article
@@ -60,7 +65,7 @@ export function SimpleDashboard({
             >
               {/* Header */}
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2">
                   <span className={`h-2 w-2 rounded-full ${colors.dot}`} aria-hidden="true" />
                   <h2 className="text-base font-semibold tracking-tight text-zinc-50">
                     {p.name}
@@ -77,11 +82,10 @@ export function SimpleDashboard({
                 <button
                   type="button"
                   onClick={() => onSync(p)}
-                  title={`Calibrate or paste usage for ${p.name}`}
+                  title={`Calibrate ${p.name}`}
                   className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
                 >
                   <SlidersHorizontal className="h-3 w-3" />
-                  <span>Sync</span>
                 </button>
               </div>
 
@@ -91,9 +95,9 @@ export function SimpleDashboard({
                   {p.subQuotas!.map((sub) => {
                     const subColors = statusColorClasses(sub.status);
                     const subUsed = sub.usedPercent ?? 0;
-                    const subLeft = Math.max(0, 100 - subUsed);
+                    const subLeft = sub.usedPercent === null ? null : Math.max(0, 100 - subUsed);
                     return (
-                      <div key={sub.id} className="space-y-2">
+                      <div key={sub.id} className="space-y-1.5">
                         <div className="flex items-baseline justify-between gap-2">
                           <span className="text-xs font-medium text-zinc-400">{sub.label}</span>
                           <span
@@ -101,21 +105,48 @@ export function SimpleDashboard({
                               sub.status === 'healthy' ? 'text-zinc-50' : subColors.text
                             }`}
                           >
-                            {subLeft}%
+                            {subLeft === null ? '—' : `${subLeft}%`}
                           </span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${subColors.bar}`}
-                            style={{ width: `${Math.max(subUsed > 0 ? 3 : 0, Math.min(100, subUsed))}%` }}
+                            style={{ width: `${sub.usedPercent === null ? 0 : Math.max(subUsed > 0 ? 3 : 0, Math.min(100, subUsed))}%` }}
                           />
                         </div>
-                        <p className="font-mono text-[11px] text-zinc-500 tabular-nums">
-                          {sub.resetsAt ? formatCountdown(sub.resetsAt, nowMs) : 'Ready'}
-                        </p>
+                        <div className="flex items-center justify-between font-mono text-[10.5px] text-zinc-500 tabular-nums">
+                          <span>{sub.resetsAt ? formatCountdown(sub.resetsAt, nowMs) : 'Ready'}</span>
+                          {typeof sub.weeklyUsedPercent === 'number' && (
+                            <span>Wk {sub.weeklyUsedPercent}%</span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
+                </div>
+              ) : isClaudeAwaitingHook ? (
+                <div className="mt-6 flex flex-1 flex-col justify-between gap-4">
+                  <div>
+                    <p className="font-mono text-2xl font-semibold text-zinc-300">
+                      {p.hookStatus?.installed ? 'Waiting…' : 'Not linked'}
+                    </p>
+                    <p className="mt-1.5 text-xs text-zinc-500">
+                      {p.hookStatus?.installed
+                        ? 'Send one prompt in Claude Code to sync live %.'
+                        : 'Link official Claude Code hook for exact auto-sync.'}
+                    </p>
+                  </div>
+                  {!p.hookStatus?.installed && (
+                    <button
+                      type="button"
+                      disabled={installingHook}
+                      onClick={onInstallClaudeHook}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-100 py-2 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
+                    >
+                      <Plug className="h-3.5 w-3.5" />
+                      <span>{installingHook ? 'Linking…' : 'Enable Live Sync'}</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="mt-6 space-y-3">
@@ -136,7 +167,7 @@ export function SimpleDashboard({
                           p.status === 'healthy' ? 'text-zinc-50' : colors.text
                         }`}
                       >
-                        {leftPct}%
+                        {leftPct === null ? '—' : `${leftPct}%`}
                       </span>
                     )}
                     <span className="font-mono text-xs text-zinc-500">
@@ -148,22 +179,23 @@ export function SimpleDashboard({
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${colors.bar}`}
                       style={{
-                        width: `${Math.max(usedPct > 0 ? 3 : 0, Math.min(100, usedPct))}%`,
+                        width: `${usedPct === null ? 0 : Math.max(usedPct > 0 ? 3 : 0, Math.min(100, usedPct))}%`,
                       }}
                     />
                   </div>
 
-                  <p className="font-mono text-xs text-zinc-500 tabular-nums">
-                    {p.fiveHour.resetsAt ? formatCountdown(p.fiveHour.resetsAt, nowMs) : 'Ready'}
-                  </p>
+                  <div className="flex items-center justify-between font-mono text-xs text-zinc-500 tabular-nums">
+                    <span>{p.fiveHour.resetsAt ? formatCountdown(p.fiveHour.resetsAt, nowMs) : 'Ready'}</span>
+                    {p.weekly.usedPercent !== null && <span>Wk {p.weekly.usedPercent}%</span>}
+                  </div>
                 </div>
               )}
 
-              {/* Quiet 1-tap calibrate row */}
-              {!hasSubs && (
+              {/* Subtle quick override for single-pool cards already synced */}
+              {!hasSubs && !isClaudeAwaitingHook && usedPct !== null && (
                 <div className="mt-5 flex items-center gap-1 border-t border-white/6 pt-3">
-                  {QUICK_STEPS.map((pct) => {
-                    const active = Math.abs(usedPct - pct) <= 4 && p.fiveHour.usedPercent !== null;
+                  {[0, 50, 85, 100].map((pct) => {
+                    const active = Math.abs(usedPct - pct) <= 4;
                     return (
                       <button
                         key={pct}
@@ -174,7 +206,7 @@ export function SimpleDashboard({
                             ? 'bg-white/[0.12] text-zinc-100'
                             : 'text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-300'
                         }`}
-                        title={`Set ${p.name} used % to ${pct}%`}
+                        title={`Override ${p.name} used % to ${pct}%`}
                       >
                         {pct}%
                       </button>

@@ -70,3 +70,14 @@ export async function fetchLocalPaths(): Promise<LocalPathInfo[]> {
   const body = await parseJson<{ paths: LocalPathInfo[] }>(res);
   return body.paths;
 }
+
+export async function installClaudeHookApi(): Promise<{
+  ok: boolean;
+  message: string;
+  dashboard: DashboardResponse;
+}> {
+  const res = await fetch('/api/claude/install-hook', {
+    method: 'POST',
+  });
+  return parseJson<{ ok: boolean; message: string; dashboard: DashboardResponse }>(res);
+}

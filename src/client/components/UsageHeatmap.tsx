@@ -9,10 +9,9 @@ interface UsageHeatmapProps {
 
 const FILTER_OPTIONS: Array<{ id: 'all' | ProviderId; label: string }> = [
   { id: 'all', label: 'All Pools' },
-  { id: 'anthropic', label: 'Claude' },
+  { id: 'anthropic', label: 'Claude Code' },
   { id: 'openai', label: 'Codex' },
   { id: 'antigravity', label: 'Antigravity' },
-  { id: 'gemini', label: 'Gemini' },
 ];
 
 export function UsageHeatmap({ providers, privacyShield }: UsageHeatmapProps) {

@@ -16,14 +16,12 @@ export const DEFAULT_MONTHLY_SUB_USD: Record<ProviderId, number> = {
   anthropic: 20,
   openai: 20,
   antigravity: 20,
-  gemini: 20,
 };
 
 export const DEFAULT_FIVE_HOUR_QUOTA_USD: Record<ProviderId, number> = {
   anthropic: 12,
   openai: 10,
   antigravity: 10,
-  gemini: 8,
 };
 
 export function resolvePricingKey(modelName: string | null | undefined, providerId: ProviderId): string {

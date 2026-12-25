@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppSettings, ProviderId, ProviderManualState } from '../shared/types.js';
+import { getClaudeHookStatus, installClaudeHook } from './claudeHook.js';
 import {
   getDashboard,
   getLocalPathsInfo,
@@ -11,7 +12,7 @@ import {
 } from './services/dashboard.js';
 import { updateProviderManual, updateSettings } from './store.js';
 
-const VALID_PROVIDERS = new Set<ProviderId>(['anthropic', 'openai', 'antigravity', 'gemini']);
+const VALID_PROVIDERS = new Set<ProviderId>(['anthropic', 'openai', 'antigravity']);
 
 export interface StartServerOptions {
   port?: number;
@@ -33,7 +34,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, localOnly: true, version: '1.0.0', defaultDemo });
+    res.json({ ok: true, localOnly: true, version: '2.0.0', defaultDemo });
   });
 
   app.get('/api/dashboard', async (req, res) => {
@@ -56,6 +57,23 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
       res.json(data);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Rescan failed' });
+    }
+  });
+
+  app.get('/api/claude/hook-status', (_req, res) => {
+    res.json(getClaudeHookStatus());
+  });
+
+  app.post('/api/claude/install-hook', async (_req, res) => {
+    try {
+      const result = installClaudeHook();
+      invalidateScanCache();
+      const dashboard = await getDashboard({ demo: false, forceScan: true });
+      res.json({ ...result, dashboard });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to install Claude Code hook',
+      });
     }
   });
 
@@ -123,7 +141,6 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   });
 }
 
-// Run standalone when invoked directly (e.g. `tsx watch src/server/index.ts`)
 const isDirectEntry =
   process.argv[1] &&
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));

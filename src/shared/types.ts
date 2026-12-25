@@ -1,10 +1,10 @@
-export type ProviderId = 'anthropic' | 'openai' | 'antigravity' | 'gemini';
+export type ProviderId = 'anthropic' | 'openai' | 'antigravity';
 
 export type PoolType = 'shared' | 'independent';
 
 export type SyncCapability = 'auto' | 'hybrid' | 'manual';
 
-export type SyncMode = 'auto_synced' | 'auto_estimated' | 'local_manual' | 'manual';
+export type SyncMode = 'auto_synced' | 'local_manual' | 'manual';
 
 export type DisplayMode = 'both' | 'percent' | 'dollars' | 'compact';
 
@@ -42,6 +42,8 @@ export interface SubQuotaState {
   label: string;
   usedPercent: number | null;
   resetsAt: string | null;
+  weeklyUsedPercent?: number | null;
+  weeklyResetsAt?: string | null;
   estimatedQuotaUsd: number | null;
   status: HealthStatus;
   paceLabel: string | null;
@@ -59,6 +61,12 @@ export interface CreditsState {
   balanceUsd: number | null;
   hasCredits: boolean;
   usingCredits: boolean;
+}
+
+export interface ClaudeHookStatus {
+  installed: boolean;
+  hasLiveData: boolean;
+  lastUpdatedAt: string | null;
 }
 
 export interface LocalAdapterScanResult {
@@ -79,31 +87,22 @@ export interface LocalAdapterScanResult {
   sparkline5h: number[];
   /** Tokens per hour estimated from recent active buckets */
   burnRateTokensPerHour: number;
-  /** Estimated reset ISO from oldest turn in the 5h window (fallback only) */
+  /** Estimated reset ISO from oldest turn in the 5h window (metadata only) */
   estimatedWindowResetsAt: string | null;
-  /** Exact 5h rate limit info parsed from local files (e.g., Codex rate_limits) */
+  /** Exact 5h rate limit info from official local source */
   exactFiveHour: QuotaWindowState | null;
-  /** Exact weekly rate limit info parsed from local files */
+  /** Exact weekly rate limit info from official local source */
   exactWeekly: QuotaWindowState | null;
-  /** Exact credits parsed from local files */
+  /** Exact credits parsed from local source */
   exactCredits: { balanceUsd: number | null; hasCredits: boolean } | null;
-  /** Optional sub-quotas read from local snapshot (e.g., Antigravity) */
+  /** Exact sub-quotas read from official local source (e.g., Antigravity `agy usage --json`) */
   exactSubQuotas: Array<{
     id: string;
     label: string;
     usedPercent: number | null;
     resetsAt: string | null;
-  }> | null;
-  /** Zero-config estimated 5h window from local log activity (fallback when no exact quota file) */
-  estimatedFiveHour: QuotaWindowState | null;
-  /** Zero-config estimated weekly cap from local log activity */
-  estimatedWeekly: QuotaWindowState | null;
-  /** Zero-config estimated sub-quotas from local activity (e.g., Antigravity) */
-  estimatedSubQuotas: Array<{
-    id: string;
-    label: string;
-    usedPercent: number;
-    resetsAt: string | null;
+    weeklyUsedPercent?: number | null;
+    weeklyResetsAt?: string | null;
   }> | null;
   daily7d: DailyActivity[];
   topModel: string | null;
@@ -140,6 +139,8 @@ export interface ProviderManualState {
     {
       usedPercent?: number | null;
       resetsAt?: string | null;
+      weeklyUsedPercent?: number | null;
+      weeklyResetsAt?: string | null;
       estimatedQuotaUsd?: number | null;
     }
   >;
@@ -154,7 +155,6 @@ export interface RoutingRule {
   label: string;
   primaryTool: string;
   primaryProvider: ProviderId;
-  /** Optional sub-quota id when routing to a multi-pool provider like Antigravity */
   primarySubQuota?: string;
   fallbacks: Array<{
     tool: string;
@@ -201,7 +201,7 @@ export interface ProviderView {
   poolType: PoolType;
   poolTag: 'Shared Pool' | 'Independent Pool';
   syncMode: SyncMode;
-  syncLabel: 'Auto-Synced' | 'Auto-Estimated' | 'Local + Manual' | 'Ready · Web' | 'Manual';
+  syncLabel: 'Auto-Synced' | 'Hook Ready' | 'Local + Manual' | 'Manual';
   planLabel: string | null;
   detected: boolean;
   pathsChecked: string[];
@@ -227,6 +227,7 @@ export interface ProviderView {
   displayModeOverride: DisplayMode | null;
   manualUpdatedAt: string | null;
   activePromo: ActivePromoView | null;
+  hookStatus?: ClaudeHookStatus | null;
   note: string | null;
 }
 

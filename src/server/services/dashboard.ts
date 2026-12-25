@@ -13,6 +13,7 @@ import type {
 import { DEFAULT_FIVE_HOUR_QUOTA_USD } from '../../shared/pricing.js';
 import { computeRoutingRecommendations } from '../../shared/routing.js';
 import { getActivePromo } from '../../shared/promos.js';
+import { getClaudeHookStatus } from '../claudeHook.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
 import { buildDemoDashboard } from '../demo.js';
 import { loadState, STATE_FILE } from '../store.js';
@@ -22,23 +23,18 @@ const PROVIDER_META: Record<
   { name: string; subtitle: string; poolType: 'shared' | 'independent' }
 > = {
   anthropic: {
-    name: 'Claude',
+    name: 'Claude Code',
     subtitle: 'Claude + Claude Code',
     poolType: 'shared',
   },
   openai: {
-    name: 'OpenAI',
+    name: 'Codex',
     subtitle: 'ChatGPT + Codex',
     poolType: 'shared',
   },
   antigravity: {
     name: 'Antigravity',
-    subtitle: 'Independent of Gemini App',
-    poolType: 'independent',
-  },
-  gemini: {
-    name: 'Gemini',
-    subtitle: 'Standalone Gemini App',
+    subtitle: 'Gemini & Claude/GPT pools',
     poolType: 'independent',
   },
 };
@@ -77,21 +73,19 @@ function estimatePaceLabel(
     return `${Math.round(100 - usedPercent)}% remaining in rolling window`;
   }
 
-  // Estimate remaining tokens at current percentage ratio
   const tokensPerPercent = tokens5hTotal / Math.max(1, usedPercent);
   const remainingTokens = (100 - usedPercent) * tokensPerPercent;
   const hoursRemaining = remainingTokens / burnRateTokensPerHour;
   if (!Number.isFinite(hoursRemaining) || hoursRemaining <= 0) return null;
   if (hoursRemaining > 12) return 'Light burn pace · ample runway';
 
-  const minutes = hoursRemaining * 60;
-  return `At current pace: ${formatDurationMinutes(minutes)} remaining before credit overflow`;
+  return `At current pace: ${formatDurationMinutes(hoursRemaining * 60)} before credit overflow`;
 }
 
-function normalizeResetIso(resetsAt: string | null | undefined, nowMs: number): {
-  resetsAt: string | null;
-  expired: boolean;
-} {
+function normalizeResetIso(
+  resetsAt: string | null | undefined,
+  nowMs: number,
+): { resetsAt: string | null; expired: boolean } {
   if (!resetsAt) return { resetsAt: null, expired: false };
   const ms = Date.parse(resetsAt);
   if (!Number.isFinite(ms)) return { resetsAt: null, expired: false };
@@ -108,84 +102,36 @@ export function mergeProvider(
   const manual = state.manual[scan.providerId] ?? {};
   const threshold = state.settings.warningThresholdPercent;
 
-  // Determine plan multiplier for Claude auto-estimation (e.g., Max 5x / Max 20x)
   const monthlySubUsd =
     typeof manual.monthlySubUsd === 'number'
       ? manual.monthlySubUsd
       : state.settings.monthlySubUsd[scan.providerId] ?? 20;
-  const planStr = (manual.planLabel ?? scan.planType ?? '').toLowerCase();
-  const estScale =
-    scan.providerId === 'anthropic'
-      ? planStr.includes('20x') || monthlySubUsd >= 180
-        ? 20
-        : planStr.includes('5x') || planStr.includes('max') || monthlySubUsd >= 90
-          ? 5
-          : 1
-      : 1;
 
-  // Active date-aware usage promotion (e.g. Claude Holiday 2x Promo through Jan 3, 2027 PT)
   const activePromo = getActivePromo(scan.providerId, state.settings.promos, nowMs);
   const promoMultiplier = activePromo?.multiplier ?? 1;
 
-  // Determine whether manual sync overrides local data (newer timestamp or missing exact quota)
   const manualUpdatedMs = manual.updatedAt ? Date.parse(manual.updatedAt) : -1;
   const hasManualFiveHour = typeof manual.fiveHourUsedPercent === 'number';
   const hasManualWeekly = typeof manual.weeklyUsedPercent === 'number';
 
-  // Compute auto-estimated % directly from raw API spend against (base budget * planScale * promoMultiplier)
-  // BEFORE clamping to 100%, so a 2x promo fills the bar at exact half speed and reverts to 1x after expiry.
-  const baseFiveHourBudget =
-    scan.estimatedFiveHour?.estimatedQuotaUsd ?? DEFAULT_FIVE_HOUR_QUOTA_USD[scan.providerId];
-  const baseWeeklyBudget = scan.estimatedWeekly?.estimatedQuotaUsd ?? baseFiveHourBudget * 10;
-
-  const scaledEstFiveHourPct = scan.estimatedFiveHour
-    ? scan.tokens5h.total === 0
-      ? 0
-      : Math.min(
-          100,
-          Math.max(
-            1,
-            Math.round((scan.apiValue5hUsd / (baseFiveHourBudget * estScale * promoMultiplier)) * 100),
-          ),
-        )
-    : null;
-
-  const scaledEstWeeklyPct = scan.estimatedWeekly
-    ? scan.tokens7d.total === 0
-      ? 0
-      : Math.min(
-          100,
-          Math.max(
-            1,
-            Math.round((scan.apiValue7dUsd / (baseWeeklyBudget * estScale * promoMultiplier)) * 100),
-          ),
-        )
-    : null;
-
+  const hasExactFiveHour = scan.exactFiveHour !== null;
   const useManualFiveHour =
-    hasManualFiveHour &&
-    (!scan.exactFiveHour || scan.providerId !== 'openai' || manualUpdatedMs > nowMs - 2 * 60 * 60_000);
+    hasManualFiveHour && (!hasExactFiveHour || manualUpdatedMs > nowMs - 2 * 60 * 60_000);
 
   const rawFiveHourPct = useManualFiveHour
     ? manual.fiveHourUsedPercent!
-    : scan.exactFiveHour?.usedPercent ??
-      scaledEstFiveHourPct ??
-      (scan.providerId === 'gemini' ? 0 : null);
+    : scan.exactFiveHour?.usedPercent ?? null;
 
-  const rawFiveHourReset =
-    manual.fiveHourResetsAt ??
-    scan.exactFiveHour?.resetsAt ??
-    scan.estimatedFiveHour?.resetsAt ??
-    scan.estimatedWindowResetsAt;
+  const rawFiveHourReset = useManualFiveHour
+    ? manual.fiveHourResetsAt ?? scan.exactFiveHour?.resetsAt
+    : scan.exactFiveHour?.resetsAt ?? scan.estimatedWindowResetsAt;
   const norm5h = normalizeResetIso(rawFiveHourReset, nowMs);
   const effectiveFiveHourPct =
-    norm5h.expired && rawFiveHourPct !== null && !scan.exactFiveHour ? 0 : rawFiveHourPct;
+    norm5h.expired && rawFiveHourPct !== null && !hasExactFiveHour ? 0 : rawFiveHourPct;
 
-  const rawWeeklyPct = hasManualWeekly
+  const rawWeeklyPct = hasManualWeekly && (!scan.exactWeekly || manualUpdatedMs > nowMs - 2 * 60 * 60_000)
     ? manual.weeklyUsedPercent!
-    : scan.exactWeekly?.usedPercent ??
-      scaledEstWeeklyPct ??
-      (scan.providerId === 'gemini' ? 0 : null);
+    : scan.exactWeekly?.usedPercent ?? null;
   const normWeekly = normalizeResetIso(manual.weeklyResetsAt ?? scan.exactWeekly?.resetsAt, nowMs);
 
   const creditsBalanceUsd =
@@ -199,32 +145,36 @@ export function mergeProvider(
       ? manual.usingCreditsOverride
       : Boolean(effectiveFiveHourPct !== null && effectiveFiveHourPct >= 100 && hasCredits);
 
-  // Sub-quotas (Antigravity: Gemini Models + Claude / GPT Models)
+  // Sub-quotas (Antigravity: Gemini Models & Claude / GPT Models, with BOTH 5h & weekly limits)
   let subQuotas: SubQuotaState[] | null = null;
-  let usedEstimatedSub = false;
+  let hasExactSubQuotas = false;
   if (scan.providerId === 'antigravity') {
-    const baseSubs =
-      scan.exactSubQuotas?.some((s) => s.usedPercent !== null)
-        ? scan.exactSubQuotas
-        : scan.estimatedSubQuotas ??
-          scan.exactSubQuotas ?? [
-            { id: 'gemini', label: 'Gemini Models', usedPercent: 0, resetsAt: null },
-            { id: 'claude_gpt', label: 'Claude / GPT Models', usedPercent: 0, resetsAt: null },
-          ];
-    usedEstimatedSub =
-      !scan.exactSubQuotas?.some((s) => s.usedPercent !== null) && scan.estimatedSubQuotas !== null;
+    const baseSubs = scan.exactSubQuotas ?? [
+      { id: 'gemini', label: 'Gemini Models', usedPercent: null, resetsAt: null, weeklyUsedPercent: null, weeklyResetsAt: null },
+      { id: 'claude_gpt', label: 'Claude / GPT Models', usedPercent: null, resetsAt: null, weeklyUsedPercent: null, weeklyResetsAt: null },
+    ];
+    hasExactSubQuotas = Boolean(scan.exactSubQuotas?.some((s) => s.usedPercent !== null));
 
     subQuotas = baseSubs.map((sub) => {
       const m = manual.subQuotas?.[sub.id];
-      const rawPct = typeof m?.usedPercent === 'number' ? m.usedPercent : sub.usedPercent ?? 0;
-      const norm = normalizeResetIso(m?.resetsAt ?? sub.resetsAt, nowMs);
-      const pct = norm.expired && rawPct !== null ? 0 : rawPct;
+      const useMan = typeof m?.usedPercent === 'number' && (!hasExactSubQuotas || manualUpdatedMs > nowMs - 2 * 60 * 60_000);
+      const rawPct = useMan ? m!.usedPercent! : sub.usedPercent;
+      const norm = normalizeResetIso(useMan ? (m?.resetsAt ?? sub.resetsAt) : sub.resetsAt, nowMs);
+      const pct = norm.expired && rawPct !== null && !hasExactSubQuotas ? 0 : rawPct;
+
+      const rawWkPct = typeof m?.weeklyUsedPercent === 'number' && !hasExactSubQuotas
+        ? m.weeklyUsedPercent
+        : sub.weeklyUsedPercent ?? null;
+      const normWk = normalizeResetIso(sub.weeklyResetsAt ?? m?.weeklyResetsAt, nowMs);
+
       const status = computeHealth(pct, usingCredits, threshold);
       return {
         id: sub.id,
         label: sub.label,
         usedPercent: pct,
         resetsAt: norm.resetsAt,
+        weeklyUsedPercent: rawWkPct,
+        weeklyResetsAt: normWk.resetsAt,
         estimatedQuotaUsd:
           typeof m?.estimatedQuotaUsd === 'number'
             ? m.estimatedQuotaUsd
@@ -232,17 +182,14 @@ export function mergeProvider(
         status,
         paceLabel:
           pct === null
-            ? 'Ready'
+            ? null
             : pct >= 100
               ? 'Exhausted · waiting for reset'
-              : pct === 0
-                ? 'Ready'
-                : `${Math.round(100 - pct)}% remaining`,
+              : `${Math.round(100 - pct)}% left`,
       };
     });
   }
 
-  // If sub-quotas exist and no explicit outer 5h % was set, reflect the highest active sub-quota
   let finalFiveHourPct = effectiveFiveHourPct;
   let finalFiveHourReset = norm5h.resetsAt;
   if (subQuotas && finalFiveHourPct === null) {
@@ -255,29 +202,19 @@ export function mergeProvider(
   }
 
   const status = computeHealth(finalFiveHourPct, usingCredits, threshold);
-
-  const hasExactQuota =
-    Boolean(scan.exactFiveHour) ||
-    Boolean(scan.exactSubQuotas?.some((s) => s.usedPercent !== null));
-  const usedEstimation =
-    !useManualFiveHour &&
-    (scaledEstFiveHourPct !== null || usedEstimatedSub) &&
-    !hasExactQuota;
+  const hookStatus = scan.providerId === 'anthropic' ? getClaudeHookStatus() : null;
 
   let syncMode: SyncMode;
   let syncLabel: ProviderView['syncLabel'];
-  if (hasExactQuota && scan.detected) {
+  if ((hasExactFiveHour || hasExactSubQuotas) && scan.detected) {
     syncMode = 'auto_synced';
     syncLabel = 'Auto-Synced';
-  } else if (usedEstimation) {
-    syncMode = 'auto_estimated';
-    syncLabel = 'Auto-Estimated';
+  } else if (scan.providerId === 'anthropic' && hookStatus?.installed) {
+    syncMode = 'local_manual';
+    syncLabel = 'Hook Ready';
   } else if (scan.detected) {
     syncMode = 'local_manual';
     syncLabel = 'Local + Manual';
-  } else if (scan.providerId === 'gemini' && !hasManualFiveHour) {
-    syncMode = 'manual';
-    syncLabel = 'Ready · Web';
   } else {
     syncMode = 'manual';
     syncLabel = 'Manual';
@@ -287,7 +224,6 @@ export function mergeProvider(
   const estimatedSavingsMonthlyUsd = Number(
     Math.max(0, estimatedMonthlyApiUsd - monthlySubUsd).toFixed(2),
   );
-
   const planLabel = manual.planLabel ?? scan.planType ?? null;
 
   return {
@@ -345,8 +281,9 @@ export function mergeProvider(
     displayModeOverride: manual.displayModeOverride ?? null,
     manualUpdatedAt: manual.updatedAt ?? null,
     activePromo,
+    hookStatus,
     note: activePromo
-      ? `${activePromo.label} active (${activePromo.multiplier}x limit · auto-reverts to 1x after ${new Date(activePromo.endsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}).${scan.note ? ` ${scan.note}` : ''}`
+      ? `${activePromo.label} active (${activePromo.multiplier}x limit · auto-reverts after ${new Date(activePromo.endsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}).${scan.note ? ` ${scan.note}` : ''}`
       : scan.note,
   };
 }

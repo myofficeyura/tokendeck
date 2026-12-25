@@ -26,13 +26,9 @@ interface SettingsDrawerProps {
 
 const TOOL_CHOICES: Array<{ label: string; provider: ProviderId; subQuota?: string }> = [
   { label: 'Claude Code', provider: 'anthropic' },
-  { label: 'Claude', provider: 'anthropic' },
   { label: 'Codex', provider: 'openai' },
-  { label: 'ChatGPT', provider: 'openai' },
-  { label: 'Antigravity', provider: 'antigravity', subQuota: 'gemini' },
   { label: 'Antigravity (Gemini)', provider: 'antigravity', subQuota: 'gemini' },
   { label: 'Antigravity (Claude/GPT)', provider: 'antigravity', subQuota: 'claude_gpt' },
-  { label: 'Gemini', provider: 'gemini' },
 ];
 
 export function SettingsDrawer({
@@ -228,7 +224,7 @@ export function SettingsDrawer({
                           Fallback {fbIdx + 1}
                         </label>
                         <select
-                          value={rule.fallbacks[fbIdx]?.tool ?? 'Gemini'}
+                          value={rule.fallbacks[fbIdx]?.tool ?? 'Codex'}
                           onChange={(e) => updateFallback(ruleIdx, fbIdx, e.target.value)}
                           className="mt-1 w-full rounded-md border border-white/10 bg-[#09090B] px-2 py-1.5 text-xs text-zinc-200 outline-none"
                         >
@@ -423,10 +419,9 @@ export function SettingsDrawer({
                             }
                             className="rounded border border-white/10 bg-[#09090B] px-2 py-1 text-[11px] text-zinc-100 outline-none"
                           >
-                            <option value="anthropic">Claude</option>
-                            <option value="openai">OpenAI</option>
+                            <option value="anthropic">Claude Code</option>
+                            <option value="openai">Codex</option>
                             <option value="antigravity">Antigravity</option>
-                            <option value="gemini">Gemini</option>
                           </select>
                           <input
                             type="number"

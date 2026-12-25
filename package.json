@@ -1,7 +1,7 @@
 {
   "name": "tokendeck",
-  "version": "1.0.0",
-  "description": "100% local-first web dashboard for tracking AI subscription quotas, credit overflow, API-equivalent savings, and smart tool routing across Claude Code, Codex, Antigravity, and Gemini.",
+  "version": "2.0.0",
+  "description": "100% local-first web dashboard for live AI coding quotas across Claude Code, Codex, and Antigravity — zero guesswork, zero cloud telemetry.",
   "type": "module",
   "license": "MIT",
   "repository": {

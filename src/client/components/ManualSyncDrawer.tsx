@@ -23,7 +23,6 @@ interface ManualSyncDrawerProps {
 const USAGE_URLS: Partial<Record<ProviderId, { label: string; url: string }>> = {
   anthropic: { label: 'Open Claude Usage', url: 'https://claude.ai/settings/usage' },
   openai: { label: 'Open Codex Usage', url: 'https://chatgpt.com/codex/settings/usage' },
-  gemini: { label: 'Open Gemini', url: 'https://gemini.google.com' },
 };
 
 export function ManualSyncDrawer({

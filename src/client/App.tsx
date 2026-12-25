@@ -10,6 +10,7 @@ import type {
 } from '../shared/types.js';
 import {
   fetchDashboard,
+  installClaudeHookApi,
   rescanProviders,
   saveManualSync,
   saveSettings,
@@ -42,6 +43,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [installingHook, setInstallingHook] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [syncTarget, setSyncTarget] = useState<ProviderView | null>(null);
@@ -212,9 +214,27 @@ export default function App() {
     try {
       const updated = await rescanProviders(demoMode);
       setData(updated);
-      pushToast('Local logs rescanned', 'Updated from disk cleanly.', 'healthy');
+      pushToast('Local logs rescanned', 'Updated from official local sources.', 'healthy');
     } finally {
       setIsScanning(false);
+    }
+  };
+
+  const handleInstallClaudeHook = async () => {
+    setInstallingHook(true);
+    try {
+      const res = await installClaudeHookApi();
+      setDemoMode(false);
+      setData(res.dashboard);
+      pushToast('Claude Code hook linked', 'Exact % syncs on your next Claude Code prompt.', 'healthy');
+    } catch (err) {
+      pushToast(
+        'Hook install failed',
+        err instanceof Error ? err.message : 'Unable to update ~/.claude/settings.json',
+        'warning',
+      );
+    } finally {
+      setInstallingHook(false);
     }
   };
 
@@ -320,19 +340,19 @@ export default function App() {
               onEditRules={() => openSettings('routing')}
             />
 
-            {/* 2x2 Unified Provider Cards */}
-            <section aria-label="AI provider quota pools">
+            {/* 3-Column Unified Provider Cards */}
+            <section aria-label="AI coding agent quota pools">
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Quota Pools
+                  Coding Agent Pools
                 </h2>
                 <span className="font-mono text-[10.5px] text-zinc-500">
                   {data.mode === 'demo'
-                    ? 'Showcase data · toggle Demo off for live local scan'
-                    : 'Shared & Independent pools · auto-refreshes every 30s'}
+                    ? 'Showcase data · toggle Demo off for live sync'
+                    : 'Claude Code · Codex · Antigravity — refreshes every 30s'}
                 </span>
               </div>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 {data.providers.map((provider) => (
                   <ProviderCard
                     key={provider.id}
@@ -341,7 +361,9 @@ export default function App() {
                     privacyShield={data.settings.privacyShield}
                     isDemo={data.mode === 'demo'}
                     nowMs={nowMs}
+                    installingHook={installingHook}
                     onSync={(target) => setSyncTarget(target)}
+                    onInstallClaudeHook={handleInstallClaudeHook}
                   />
                 ))}
               </div>
@@ -363,9 +385,12 @@ export default function App() {
             providers={data.providers}
             routing={data.routing}
             privacyShield={data.settings.privacyShield}
+            isDemo={data.mode === 'demo'}
             nowMs={nowMs}
+            installingHook={installingHook}
             onSync={(target) => setSyncTarget(target)}
             onQuickPercent={handleQuickPercent}
+            onInstallClaudeHook={handleInstallClaudeHook}
           />
         )}
       </main>

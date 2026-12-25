@@ -9,21 +9,23 @@ const args = process.argv.slice(2);
 let port = 3847;
 let openBrowser = true;
 let demo = false;
+let installHookOnly = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   if (arg === '--help' || arg === '-h') {
     console.log(`
-tokendeck — 100% local-first AI quota & routing dashboard
+tokendeck — 100% local-first live quota dashboard for Claude Code, Codex & Antigravity
 
 Usage:
   tokendeck [options]
 
 Options:
-  --port <number>   Port to bind on 127.0.0.1 (default: 3847)
-  --demo            Launch directly in Demo Mode
-  --no-open         Do not open the browser automatically
-  -h, --help        Show this help message
+  --port <number>        Port to bind on 127.0.0.1 (default: 3847)
+  --demo                 Launch directly in Demo Mode
+  --no-open              Do not open the browser automatically
+  --install-claude-hook  Install the official Claude Code statusLine hook and exit
+  -h, --help             Show this help message
 `);
     process.exit(0);
   } else if (arg === '--port' && args[i + 1]) {
@@ -40,15 +42,27 @@ Options:
     openBrowser = false;
   } else if (arg === '--demo') {
     demo = true;
+  } else if (arg === '--install-claude-hook') {
+    installHookOnly = true;
   }
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverEntry = path.resolve(__dirname, '..', 'dist', 'server', 'index.js');
+const hookEntry = path.resolve(__dirname, '..', 'dist', 'server', 'claudeHook.js');
 
 if (!fs.existsSync(serverEntry)) {
   console.error('tokendeck build not found. Run `npm run build` first.');
   process.exit(1);
+}
+
+if (installHookOnly) {
+  const { installClaudeHook } = await import(new URL(`file://${hookEntry.replace(/\\/g, '/')}`).href);
+  const res = installClaudeHook();
+  console.log(`\n  ${res.message}`);
+  console.log(`  Script:   ${res.scriptPath}`);
+  console.log(`  Settings: ${res.settingsPath}\n`);
+  process.exit(0);
 }
 
 function launchBrowser(targetUrl) {
@@ -80,7 +94,7 @@ try {
   const { server, url } = await startServer({ port, demo, serveClient: true });
   const finalUrl = demo ? `${url}/?demo=true` : url;
   console.log(`\n  tokendeck running at ${finalUrl}`);
-  console.log(`  100% local-only · bound strictly to 127.0.0.1\n`);
+  console.log(`  Claude Code · Codex · Antigravity — 100% local-only (127.0.0.1)\n`);
 
   if (openBrowser) {
     launchBrowser(finalUrl);

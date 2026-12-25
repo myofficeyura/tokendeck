@@ -262,32 +262,6 @@ export class CodexAdapter implements ProviderAdapter {
     const estimatedWindowResetsAt =
       oldestIn5hMs !== null ? new Date(oldestIn5hMs + FIVE_HOURS_MS).toISOString() : null;
 
-    const estimatedFiveHour =
-      !hasExactQuota && detected
-        ? {
-            usedPercent:
-              tokens5h.total === 0
-                ? 0
-                : Math.min(100, Math.max(1, Math.round((apiValue5hUsd / 15) * 100))),
-            resetsAt: tokens5h.total === 0 ? null : estimatedWindowResetsAt,
-            estimatedQuotaUsd: 15,
-            windowMinutes: 300,
-          }
-        : null;
-
-    const estimatedWeekly =
-      !exactWeekly && detected
-        ? {
-            usedPercent:
-              tokens7d.total === 0
-                ? 0
-                : Math.min(100, Math.max(1, Math.round((apiValue7dUsd / 150) * 100))),
-            resetsAt: null,
-            estimatedQuotaUsd: 150,
-            windowMinutes: 10080,
-          }
-        : null;
-
     return {
       providerId: this.id,
       detected,
@@ -309,15 +283,12 @@ export class CodexAdapter implements ProviderAdapter {
       exactWeekly,
       exactCredits,
       exactSubQuotas: null,
-      estimatedFiveHour,
-      estimatedWeekly,
-      estimatedSubQuotas: null,
       daily7d: [...dailyMap.values()],
       topModel,
       note: hasExactQuota
-        ? 'Rate limits, reset timers & token activity auto-synced from local Codex rollout logs.'
+        ? 'Exact 5h & weekly limits auto-synced from local Codex rollout logs.'
         : detected
-          ? 'Auto-estimated from local Codex logs. Paste /usage anytime to calibrate exact %.'
+          ? 'Token activity scanned from local Codex logs. Run a Codex turn to record exact rate_limits.'
           : 'No local Codex session logs found under ~/.codex.',
     };
   }

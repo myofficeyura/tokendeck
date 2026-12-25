@@ -5,12 +5,14 @@ import type {
   LocalAdapterScanResult,
   ProviderAdapter,
   ProviderAdapterContext,
+  QuotaWindowState,
 } from '../../shared/types.js';
 import {
   addTokenBreakdown,
   emptyTokenBreakdown,
   estimateApiCostUsd,
 } from '../../shared/pricing.js';
+import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import {
   computeSparklineAndBurn,
   createEmptyDaily7d,
@@ -34,7 +36,7 @@ interface ParsedTurn {
 
 export class ClaudeAdapter implements ProviderAdapter {
   readonly id = 'anthropic' as const;
-  readonly displayName = 'Claude';
+  readonly displayName = 'Claude Code';
   readonly poolType = 'shared' as const;
   readonly syncCapability = 'hybrid' as const;
 
@@ -189,40 +191,45 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
 
-    const detected = dirExists && (files.length > 0 || allTurns.length > 0);
+    // Read exact live rate_limits written by the official Claude Code statusLine hook
+    const live = readClaudeLiveQuota();
+    const hookStatus = getClaudeHookStatus();
+    let exactFiveHour: QuotaWindowState | null = null;
+    let exactWeekly: QuotaWindowState | null = null;
+
+    if (live?.five_hour && typeof live.five_hour.used_percentage === 'number') {
+      const resetsAtMs =
+        typeof live.five_hour.resets_at === 'number' ? live.five_hour.resets_at * 1000 : null;
+      const expired = resetsAtMs !== null && resetsAtMs <= ctx.nowMs;
+      exactFiveHour = {
+        usedPercent: expired ? 0 : Math.min(100, Math.max(0, Math.round(live.five_hour.used_percentage))),
+        resetsAt: expired || resetsAtMs === null ? null : new Date(resetsAtMs).toISOString(),
+        estimatedQuotaUsd: null,
+        windowMinutes: 300,
+      };
+    }
+
+    if (live?.seven_day && typeof live.seven_day.used_percentage === 'number') {
+      const resetsAtMs =
+        typeof live.seven_day.resets_at === 'number' ? live.seven_day.resets_at * 1000 : null;
+      const expired = resetsAtMs !== null && resetsAtMs <= ctx.nowMs;
+      exactWeekly = {
+        usedPercent: expired ? 0 : Math.min(100, Math.max(0, Math.round(live.seven_day.used_percentage))),
+        resetsAt: expired || resetsAtMs === null ? null : new Date(resetsAtMs).toISOString(),
+        estimatedQuotaUsd: null,
+        windowMinutes: 10080,
+      };
+    }
+
+    const detected = (dirExists && (files.length > 0 || allTurns.length > 0)) || exactFiveHour !== null;
+    const hasExactQuota = exactFiveHour !== null;
     const estimatedWindowResetsAt =
       oldestIn5hMs !== null ? new Date(oldestIn5hMs + FIVE_HOURS_MS).toISOString() : null;
-
-    // Zero-config baseline estimation against Pro API-equivalent budgets ($18/5h, $180/wk).
-    // Scaled automatically for Max plans in dashboard.ts when configured.
-    const estimatedFiveHour = detected
-      ? {
-          usedPercent:
-            tokens5h.total === 0
-              ? 0
-              : Math.min(100, Math.max(1, Math.round((apiValue5hUsd / 18) * 100))),
-          resetsAt: tokens5h.total === 0 ? null : estimatedWindowResetsAt,
-          estimatedQuotaUsd: 18,
-          windowMinutes: 300,
-        }
-      : null;
-
-    const estimatedWeekly = detected
-      ? {
-          usedPercent:
-            tokens7d.total === 0
-              ? 0
-              : Math.min(100, Math.max(1, Math.round((apiValue7dUsd / 180) * 100))),
-          resetsAt: null,
-          estimatedQuotaUsd: 180,
-          windowMinutes: 10080,
-        }
-      : null;
 
     return {
       providerId: this.id,
       detected,
-      syncCapability: this.syncCapability,
+      syncCapability: hasExactQuota ? 'auto' : 'hybrid',
       pathsChecked,
       matchedPath: dirExists ? targetDir : null,
       filesScanned: files.length,
@@ -236,18 +243,19 @@ export class ClaudeAdapter implements ProviderAdapter {
       sparkline5h,
       burnRateTokensPerHour,
       estimatedWindowResetsAt,
-      exactFiveHour: null,
-      exactWeekly: null,
+      exactFiveHour,
+      exactWeekly,
       exactCredits: null,
       exactSubQuotas: null,
-      estimatedFiveHour,
-      estimatedWeekly,
-      estimatedSubQuotas: null,
       daily7d: [...dailyMap.values()],
       topModel,
-      note: detected
-        ? 'Auto-estimated from local Claude Code JSONL logs. Paste /usage anytime to calibrate exact %.'
-        : 'No local Claude Code logs found at ~/.claude/projects.',
+      note: hasExactQuota
+        ? 'Exact 5h & weekly limits auto-synced from official Claude Code statusLine hook.'
+        : hookStatus.installed
+          ? 'Official Claude Code hook installed — exact % updates automatically on your next Claude Code prompt.'
+          : detected
+            ? 'Token history read from ~/.claude/projects. Enable the official Claude Code hook for exact live %.'
+            : 'No local Claude Code logs found at ~/.claude/projects.',
     };
   }
 }
