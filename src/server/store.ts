@@ -7,6 +7,7 @@ import type {
   ProviderId,
   ProviderManualState,
 } from '../shared/types.js';
+import { nextWeeklyReset } from '../shared/pacing.js';
 
 export const DATA_DIR = path.join(os.homedir(), '.tokendeck');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
@@ -135,7 +136,9 @@ export function updateProviderManual(providerId: ProviderId, patch: ProviderManu
   state.manual[providerId] = {
     ...prev,
     ...(patch.fiveHourUsedPercent != null && { fiveHourResetsAt: null }),
-    ...(patch.weeklyUsedPercent != null && { weeklyResetsAt: null }),
+    ...(patch.weeklyUsedPercent != null && {
+      weeklyResetsAt: providerId === 'anthropic' ? nextWeeklyReset(prev.weeklyResetsAt) : null,
+    }),
     ...patch,
     subQuotas,
     updatedAt: hasQuotaReading ? new Date().toISOString() : prev.updatedAt,

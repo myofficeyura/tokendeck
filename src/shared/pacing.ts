@@ -13,6 +13,15 @@ export interface BarPacingState {
   etaMinutesToFull: number | null;
 }
 
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+
+/** Claude's weekly limit resets at the same time every week, so any known reset gives the next one. */
+export function nextWeeklyReset(known: string | null | undefined, nowMs = Date.now()): string | null {
+  const ms = Date.parse(known ?? '');
+  if (Number.isNaN(ms)) return null;
+  return new Date(ms + (Math.floor((nowMs - ms) / WEEK_MS) + 1) * WEEK_MS).toISOString();
+}
+
 export function computeBarPacing(opts: {
   usedPercent: number | null;
   resetsAt: string | null;

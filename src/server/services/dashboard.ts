@@ -8,6 +8,7 @@ import type {
   ProviderView,
   SyncMode,
 } from '../../shared/types.js';
+import { nextWeeklyReset } from '../../shared/pacing.js';
 import { getActivePromo } from '../../shared/promos.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
 import { isAgyRefreshing, onAgySettled, triggerAgyRefresh } from '../adapters/antigravity.js';
@@ -92,6 +93,10 @@ export function mergeProvider(
     { usedPercent: manual.weeklyUsedPercent, resetsAt: manual.weeklyResetsAt },
     scan.exactWeekly ?? {},
   );
+  // Claude Code can leave the weekly window out, so the reading in use may have no reset of its own
+  if (scan.providerId === 'anthropic' && weekly.usedPercent !== null) {
+    weekly.resetsAt ??= nextWeeklyReset(scan.exactWeekly?.resetsAt ?? manual.weeklyResetsAt, nowMs);
+  }
 
   const pools =
     scan.providerId === 'antigravity'

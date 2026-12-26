@@ -48,3 +48,23 @@ test('live data, pasted data and expired windows merge correctly', () => {
   assert.equal(fiveHour(5, inHours(3), inHours(0), paste), 5);
   assert.equal(fiveHour(5, inHours(3), inHours(-2), { ...paste, fiveHourResetsAt: inHours(-0.5) }), 5);
 });
+
+test('Claude weekly keeps its reset when the winning reading has none', () => {
+  const weekly = (
+    exactWeekly: { usedPercent: number; resetsAt: string | null } | null,
+    manual: ProviderManualState = {},
+    providerId = 'anthropic',
+  ) => {
+    const scan = { providerId, exactFiveHour: null, exactWeekly, exactUpdatedMs: now } as LocalAdapterScanResult;
+    const settings = { warningThresholdPercent: 85 } as never;
+    const { usedPercent, resetsAt } = mergeProvider(scan, { version: 2, settings, manual: { [providerId]: manual } }, now).weekly;
+    return [usedPercent, resetsAt];
+  };
+  const paste = { weeklyUsedPercent: 2, updatedAt: inHours(1) };
+  assert.deepEqual(weekly({ usedPercent: 2, resetsAt: inHours(100) }), [2, inHours(100)]);
+  assert.deepEqual(weekly({ usedPercent: 2, resetsAt: null }, { weeklyResetsAt: inHours(100) }), [2, inHours(100)]);
+  assert.deepEqual(weekly({ usedPercent: 60, resetsAt: inHours(-10) }, paste), [2, inHours(158)]);
+  assert.deepEqual(weekly({ usedPercent: 60, resetsAt: inHours(-178) }), [0, inHours(158)]);
+  assert.deepEqual(weekly(null, paste), [2, null]);
+  assert.deepEqual(weekly({ usedPercent: 60, resetsAt: inHours(-10) }, {}, 'openai'), [0, null]);
+});
