@@ -6,36 +6,35 @@ import type {
   PersistedState,
   ProviderId,
   ProviderView,
-  SubQuotaState,
   SyncMode,
 } from '../../shared/types.js';
 import { getActivePromo } from '../../shared/promos.js';
-import { getClaudeHookStatus, readClaudeLiveQuota } from '../claudeHook.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
-import { isAgyRefreshing, onAgyUpdated, triggerAgyRefresh } from '../adapters/antigravity.js';
+import { isAgyRefreshing, onAgySettled, triggerAgyRefresh } from '../adapters/antigravity.js';
 import { buildDemoDashboard } from '../demo.js';
-import { loadState, STATE_FILE } from '../store.js';
+import { loadState } from '../store.js';
 
-const PROVIDER_META: Record<
-  ProviderId,
-  { name: string; subtitle: string; poolType: 'shared' | 'independent' }
-> = {
-  anthropic: {
-    name: 'Claude Code',
-    subtitle: 'Claude + Claude Code',
-    poolType: 'shared',
-  },
-  openai: {
-    name: 'Codex',
-    subtitle: 'ChatGPT + Codex',
-    poolType: 'shared',
-  },
-  antigravity: {
-    name: 'Antigravity',
-    subtitle: 'Gemini & Claude/GPT pools',
-    poolType: 'independent',
-  },
+const PROVIDER_META: Record<ProviderId, { name: string; poolTag: ProviderView['poolTag'] }> = {
+  anthropic: { name: 'Claude Code', poolTag: 'Shared Pool' },
+  openai: { name: 'Codex', poolTag: 'Shared Pool' },
+  antigravity: { name: 'Antigravity', poolTag: 'Independent Pool' },
 };
+
+const SUB_QUOTAS = [
+  { id: 'gemini', label: 'Gemini Models' },
+  { id: 'claude_gpt', label: 'Claude / GPT Models' },
+];
+
+const SYNC_LABELS: Record<SyncMode, ProviderView['syncLabel']> = {
+  auto_synced: 'Auto-Synced',
+  local_manual: 'Local + Manual',
+  manual: 'Manual',
+};
+
+interface WindowReading {
+  usedPercent?: number | null;
+  resetsAt?: string | null;
+}
 
 function computeHealth(
   usedPercent: number | null,
@@ -49,46 +48,18 @@ function computeHealth(
   return 'healthy';
 }
 
-function formatDurationMinutes(minutes: number): string {
-  if (minutes < 1) return '<1m';
-  if (minutes < 60) return `~${Math.round(minutes)}m`;
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return m > 0 ? `~${h}h ${m}m` : `~${h}h`;
+/** A window whose reset time has passed is empty again, whatever was last recorded. */
+function currentWindow({ usedPercent, resetsAt }: WindowReading, nowMs: number) {
+  const resetMs = Date.parse(resetsAt ?? '');
+  const used = typeof usedPercent === 'number' ? Math.min(100, Math.max(0, Math.round(usedPercent))) : null;
+  return {
+    usedPercent: used !== null && resetMs <= nowMs ? 0 : used,
+    resetsAt: resetMs > nowMs ? new Date(resetMs).toISOString() : null,
+  };
 }
 
-function estimatePaceLabel(
-  usedPercent: number | null,
-  usingCredits: boolean,
-  burnRateTokensPerHour: number,
-  tokens5hTotal: number,
-): string | null {
-  if (usingCredits) return 'Overflow active · burning paid credits';
-  if (usedPercent === null) return null;
-  if (usedPercent >= 100) return 'Pool depleted · waiting for 5h reset';
-  if (usedPercent <= 2) return 'Fresh window · full capacity available';
-  if (burnRateTokensPerHour <= 0 || tokens5hTotal <= 0) {
-    return `${Math.round(100 - usedPercent)}% remaining in rolling window`;
-  }
-
-  const tokensPerPercent = tokens5hTotal / Math.max(1, usedPercent);
-  const remainingTokens = (100 - usedPercent) * tokensPerPercent;
-  const hoursRemaining = remainingTokens / burnRateTokensPerHour;
-  if (!Number.isFinite(hoursRemaining) || hoursRemaining <= 0) return null;
-  if (hoursRemaining > 12) return 'Light burn pace · ample runway';
-
-  return `At current pace: ${formatDurationMinutes(hoursRemaining * 60)} before credit overflow`;
-}
-
-function normalizeResetIso(
-  resetsAt: string | null | undefined,
-  nowMs: number,
-): { resetsAt: string | null; expired: boolean } {
-  if (!resetsAt) return { resetsAt: null, expired: false };
-  const ms = Date.parse(resetsAt);
-  if (!Number.isFinite(ms)) return { resetsAt: null, expired: false };
-  if (ms <= nowMs) return { resetsAt: null, expired: true };
-  return { resetsAt: new Date(ms).toISOString(), expired: false };
+function busiest<T extends { usedPercent: number | null }>(windows: T[]): T {
+  return windows.reduce((a, b) => ((b.usedPercent ?? -1) > (a.usedPercent ?? -1) ? b : a));
 }
 
 export function mergeProvider(
@@ -96,215 +67,102 @@ export function mergeProvider(
   state: PersistedState,
   nowMs: number,
 ): ProviderView {
-  const meta = PROVIDER_META[scan.providerId];
+  const { name, poolTag } = PROVIDER_META[scan.providerId];
   const manual = state.manual[scan.providerId] ?? {};
-  const threshold = state.settings.warningThresholdPercent;
-  const activePromo = getActivePromo(scan.providerId, state.settings.promos, nowMs);
+  const activePromo = getActivePromo(scan.providerId, nowMs);
 
-  const manualUpdatedMs = manual.updatedAt ? Date.parse(manual.updatedAt) : -1;
-  const hasManualFiveHour = typeof manual.fiveHourUsedPercent === 'number';
-  const hasManualWeekly = typeof manual.weeklyUsedPercent === 'number';
+  // agy is polled continuously, so there a manual reading only wins for 5 minutes
+  const liveUpdatedMs = scan.providerId === 'antigravity' ? nowMs - 5 * 60_000 : scan.exactUpdatedMs;
+  const manualIsNewer = Date.parse(manual.updatedAt ?? '') > liveUpdatedMs;
 
-  const hookStatus = scan.providerId === 'anthropic' ? getClaudeHookStatus() : null;
-  const liveClaude = scan.providerId === 'anthropic' ? readClaudeLiveQuota() : null;
+  const pickWindow = (manualReading: WindowReading, exactReading: WindowReading) => {
+    const exact = currentWindow(exactReading, nowMs);
+    if (typeof manualReading.usedPercent !== 'number') return exact;
+    const manualExpired = Date.parse(manualReading.resetsAt ?? '') <= nowMs;
+    if (exact.usedPercent !== null && (!manualIsNewer || manualExpired)) return exact;
+    return currentWindow({ ...manualReading, resetsAt: manualReading.resetsAt ?? exact.resetsAt }, nowMs);
+  };
 
-  const liveSourceUpdatedMs =
-    scan.providerId === 'anthropic'
-      ? liveClaude?.updatedAt
-        ? Date.parse(liveClaude.updatedAt)
-        : -1
-      : scan.providerId === 'openai'
-        ? scan.lastActivityAt
-          ? Date.parse(scan.lastActivityAt)
-          : -1
-        : nowMs;
-
-  const hasExactFiveHour = scan.exactFiveHour !== null;
-  const useManualFiveHour =
-    hasManualFiveHour &&
-    (!hasExactFiveHour ||
-      (scan.providerId === 'antigravity'
-        ? manualUpdatedMs > nowMs - 5 * 60_000
-        : manualUpdatedMs > liveSourceUpdatedMs));
-
-  const rawFiveHourPct = useManualFiveHour
-    ? manual.fiveHourUsedPercent!
-    : scan.exactFiveHour?.usedPercent ?? null;
-
-  const rawFiveHourReset = useManualFiveHour
-    ? manual.fiveHourResetsAt ?? scan.exactFiveHour?.resetsAt
-    : scan.exactFiveHour?.resetsAt ?? scan.estimatedWindowResetsAt;
-  const norm5h = normalizeResetIso(rawFiveHourReset, nowMs);
-  const effectiveFiveHourPct =
-    norm5h.expired && rawFiveHourPct !== null && !hasExactFiveHour ? 0 : rawFiveHourPct;
-
-  const useManualWeekly =
-    hasManualWeekly &&
-    (!scan.exactWeekly ||
-      (scan.providerId === 'antigravity'
-        ? manualUpdatedMs > nowMs - 5 * 60_000
-        : manualUpdatedMs > liveSourceUpdatedMs));
-
-  const rawWeeklyPct = useManualWeekly
-    ? manual.weeklyUsedPercent!
-    : scan.exactWeekly?.usedPercent ?? null;
-  const normWeekly = normalizeResetIso(
-    useManualWeekly ? (manual.weeklyResetsAt ?? scan.exactWeekly?.resetsAt) : scan.exactWeekly?.resetsAt,
-    nowMs,
+  let fiveHour = pickWindow(
+    { usedPercent: manual.fiveHourUsedPercent, resetsAt: manual.fiveHourResetsAt },
+    scan.exactFiveHour ?? {},
+  );
+  if (fiveHour.usedPercent === null) fiveHour.resetsAt = scan.estimatedWindowResetsAt;
+  let weekly = pickWindow(
+    { usedPercent: manual.weeklyUsedPercent, resetsAt: manual.weeklyResetsAt },
+    scan.exactWeekly ?? {},
   );
 
-  const creditsBalanceUsd =
-    typeof manual.creditsBalanceUsd === 'number'
-      ? manual.creditsBalanceUsd
-      : scan.exactCredits?.balanceUsd ?? null;
-  const hasCredits =
-    (creditsBalanceUsd !== null && creditsBalanceUsd > 0) || Boolean(scan.exactCredits?.hasCredits);
+  const pools =
+    scan.providerId === 'antigravity'
+      ? SUB_QUOTAS.map(({ id, label }) => {
+          const exact = scan.exactSubQuotas?.find((s) => s.id === id);
+          const sub = manual.subQuotas?.[id];
+          return {
+            id,
+            label,
+            fiveHour: pickWindow(sub ?? {}, exact ?? {}),
+            weekly: pickWindow(
+              { usedPercent: sub?.weeklyUsedPercent, resetsAt: sub?.weeklyResetsAt },
+              { usedPercent: exact?.weeklyUsedPercent, resetsAt: exact?.weeklyResetsAt },
+            ),
+          };
+        })
+      : null;
+  if (pools) {
+    fiveHour = busiest([fiveHour, ...pools.map((p) => p.fiveHour)]);
+    weekly = busiest([weekly, ...pools.map((p) => p.weekly)]);
+  }
+
+  const hasExact =
+    scan.exactFiveHour !== null || Boolean(scan.exactSubQuotas?.some((s) => s.usedPercent !== null));
+  const balanceUsd = manual.creditsBalanceUsd ?? scan.exactCredits?.balanceUsd ?? null;
+  const hasCredits = (balanceUsd !== null && balanceUsd > 0) || Boolean(scan.exactCredits?.hasCredits);
   const usingCredits =
-    typeof manual.usingCreditsOverride === 'boolean'
-      ? manual.usingCreditsOverride
-      : Boolean(effectiveFiveHourPct !== null && effectiveFiveHourPct >= 100 && hasCredits);
+    (manual.usingCreditsOverride === true && (!hasExact || manualIsNewer) && fiveHour.usedPercent !== 0) ||
+    (!pools && fiveHour.usedPercent === 100 && hasCredits);
 
-  let subQuotas: SubQuotaState[] | null = null;
-  let hasExactSubQuotas = false;
-  if (scan.providerId === 'antigravity') {
-    const baseSubs = scan.exactSubQuotas ?? [
-      { id: 'gemini', label: 'Gemini Models', usedPercent: null, resetsAt: null, weeklyUsedPercent: null, weeklyResetsAt: null },
-      { id: 'claude_gpt', label: 'Claude / GPT Models', usedPercent: null, resetsAt: null, weeklyUsedPercent: null, weeklyResetsAt: null },
-    ];
-    hasExactSubQuotas = Boolean(scan.exactSubQuotas?.some((s) => s.usedPercent !== null));
-
-    subQuotas = baseSubs.map((sub) => {
-      const m = manual.subQuotas?.[sub.id];
-      const useMan =
-        typeof m?.usedPercent === 'number' &&
-        (!hasExactSubQuotas || manualUpdatedMs > nowMs - 5 * 60_000);
-      const rawPct = useMan ? m!.usedPercent! : sub.usedPercent;
-      const norm = normalizeResetIso(useMan ? (m?.resetsAt ?? sub.resetsAt) : sub.resetsAt, nowMs);
-      const pct = norm.expired && rawPct !== null && !hasExactSubQuotas ? 0 : rawPct;
-
-      const rawWkPct =
-        typeof m?.weeklyUsedPercent === 'number' && (!hasExactSubQuotas || manualUpdatedMs > nowMs - 5 * 60_000)
-          ? m.weeklyUsedPercent
-          : sub.weeklyUsedPercent ?? null;
-      const normWk = normalizeResetIso(sub.weeklyResetsAt ?? m?.weeklyResetsAt, nowMs);
-
-      const status = computeHealth(pct, usingCredits, threshold);
-      return {
-        id: sub.id,
-        label: sub.label,
-        usedPercent: pct,
-        resetsAt: norm.resetsAt,
-        weeklyUsedPercent: rawWkPct,
-        weeklyResetsAt: normWk.resetsAt,
-        estimatedQuotaUsd: null,
-        status,
-        paceLabel:
-          pct === null
-            ? null
-            : pct >= 100
-              ? 'Exhausted'
-              : `${Math.round(100 - pct)}% left`,
-      };
-    });
-  }
-
-  let finalFiveHourPct = effectiveFiveHourPct;
-  let finalFiveHourReset = norm5h.resetsAt;
-  if (subQuotas && finalFiveHourPct === null) {
-    const synced = subQuotas.filter((s) => s.usedPercent !== null);
-    if (synced.length > 0) {
-      const busiest = [...synced].sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0];
-      finalFiveHourPct = busiest.usedPercent;
-      finalFiveHourReset = busiest.resetsAt;
-    }
-  }
-
-  const status = computeHealth(finalFiveHourPct, usingCredits, threshold);
-
-  let syncMode: SyncMode;
-  let syncLabel: ProviderView['syncLabel'];
-  if ((hasExactFiveHour || hasExactSubQuotas || (scan.providerId === 'anthropic' && hookStatus?.installed)) && scan.detected) {
-    syncMode = 'auto_synced';
-    syncLabel = 'Auto-Synced';
-  } else if (scan.providerId === 'anthropic' && hookStatus?.installed) {
-    syncMode = 'auto_synced';
-    syncLabel = 'Auto-Synced';
-  } else if (scan.detected) {
-    syncMode = 'local_manual';
-    syncLabel = 'Local + Manual';
-  } else {
-    syncMode = 'manual';
-    syncLabel = 'Manual';
-  }
-
-  const planLabel = manual.planLabel ?? scan.planType ?? null;
+  const syncMode: SyncMode =
+    hasExact || scan.hookStatus?.installed ? 'auto_synced' : scan.detected ? 'local_manual' : 'manual';
+  const planLabel = manual.planLabel ?? scan.planType;
 
   return {
     id: scan.providerId,
-    name: meta.name,
-    subtitle: meta.subtitle,
-    poolType: meta.poolType,
-    poolTag: meta.poolType === 'shared' ? 'Shared Pool' : 'Independent Pool',
+    name,
+    poolTag,
     syncMode,
-    syncLabel,
+    syncLabel: SYNC_LABELS[syncMode],
     planLabel: planLabel ? planLabel.charAt(0).toUpperCase() + planLabel.slice(1) : null,
-    detected: scan.detected,
-    pathsChecked: scan.pathsChecked,
-    matchedPath: scan.matchedPath,
-    filesScanned: scan.filesScanned,
-    sessionCount7d: scan.sessionCount7d,
     sessionCountLifetime: scan.sessionCountLifetime,
-    lastActivityAt: scan.lastActivityAt,
-    fiveHour: {
-      usedPercent: finalFiveHourPct === null ? null : Math.round(finalFiveHourPct),
-      resetsAt: finalFiveHourReset,
-      estimatedQuotaUsd:
-        typeof manual.fiveHourQuotaUsd === 'number'
-          ? manual.fiveHourQuotaUsd
-          : null,
-      windowMinutes: scan.exactFiveHour?.windowMinutes ?? 300,
-    },
-    weekly: {
-      usedPercent: rawWeeklyPct === null ? null : Math.round(rawWeeklyPct),
-      resetsAt: normWeekly.resetsAt,
-      estimatedQuotaUsd: null,
-      windowMinutes: scan.exactWeekly?.windowMinutes ?? 10080,
-    },
-    credits: {
-      balanceUsd: creditsBalanceUsd,
-      hasCredits,
-      usingCredits,
-    },
-    subQuotas,
-    tokens5h: scan.tokens5h,
-    tokens7d: scan.tokens7d,
+    fiveHour: { ...fiveHour, windowMinutes: scan.exactFiveHour?.windowMinutes ?? 300 },
+    weekly: { ...weekly, windowMinutes: scan.exactWeekly?.windowMinutes ?? 10080 },
+    credits: { balanceUsd, usingCredits },
+    subQuotas:
+      pools?.map((pool) => ({
+        id: pool.id,
+        label: pool.label,
+        ...pool.fiveHour,
+        weeklyUsedPercent: pool.weekly.usedPercent,
+        weeklyResetsAt: pool.weekly.resetsAt,
+      })) ?? null,
     tokensLifetime: scan.tokensLifetime,
     sparkline5h: scan.sparkline5h,
     burnRateTokensPerHour: scan.burnRateTokensPerHour,
-    paceLabel: estimatePaceLabel(
-      finalFiveHourPct,
-      usingCredits,
-      scan.burnRateTokensPerHour,
-      scan.tokens5h.total,
-    ),
-    status,
-    topModel: scan.topModel,
-    daily7d: scan.daily7d,
+    status: computeHealth(fiveHour.usedPercent, usingCredits, state.settings.warningThresholdPercent),
     dailyHistory: scan.dailyHistory,
-    manualUpdatedAt: manual.updatedAt ?? null,
     activePromo,
-    hookStatus,
+    hookStatus: scan.hookStatus,
     note: activePromo
-      ? `${activePromo.label} active (${activePromo.multiplier}x limit · auto-reverts after ${new Date(activePromo.endsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}).${scan.note ? ` ${scan.note}` : ''}`
+      ? `${activePromo.label} active (${activePromo.multiplier}x limit · auto-reverts after ${new Date(activePromo.endsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}). ${scan.note}`
       : scan.note,
   };
 }
 
-let cachedScans: { ts: number; results: LocalAdapterScanResult[] } | null = null;
 const CACHE_TTL_MS = 10_000;
+let cachedScans: { ts: number; results: LocalAdapterScanResult[] } | null = null;
 let dashboardChangeListener: (() => void) | null = null;
 
-onAgyUpdated(() => {
+onAgySettled(() => {
   cachedScans = null;
   dashboardChangeListener?.();
 });
@@ -313,82 +171,42 @@ export function setDashboardChangeListener(listener: () => void): void {
   dashboardChangeListener = listener;
 }
 
-export async function warmDashboardCache(): Promise<void> {
-  triggerAgyRefresh(true);
-  try {
-    await scanAllAdapters(true);
-  } catch {
-    // Ignore pre-warm errors
-  }
-}
-
-export function triggerFastRescan(): void {
-  cachedScans = null;
-  triggerAgyRefresh(true);
-}
-
-export async function scanAllAdapters(force = false): Promise<LocalAdapterScanResult[]> {
+function scanAllAdapters(state: PersistedState): LocalAdapterScanResult[] {
   const nowMs = Date.now();
-  if (!force && cachedScans && nowMs - cachedScans.ts < CACHE_TTL_MS) {
-    return cachedScans.results;
-  }
-
-  const state = loadState();
-  const results = await Promise.all(
-    PROVIDER_ADAPTERS.map((adapter) =>
-      adapter.scan({
-        customPath: state.settings.customPaths[adapter.id] ?? null,
-        nowMs,
-      }),
-    ),
-  );
-  cachedScans = { ts: nowMs, results };
-  return results;
-}
-
-export function invalidateScanCache(): void {
-  cachedScans = null;
-}
-
-export async function getDashboard(options: {
-  demo?: boolean;
-  forceScan?: boolean;
-}): Promise<DashboardResponse> {
-  const state = loadState();
-  const nowMs = Date.now();
-
-  if (options.demo) {
-    return buildDemoDashboard(state.settings, nowMs);
-  }
-
-  const scans = await scanAllAdapters(Boolean(options.forceScan));
-  const providers = scans.map((scan) => mergeProvider(scan, state, nowMs));
-
-  return {
-    mode: 'live',
-    generatedAt: new Date(nowMs).toISOString(),
-    refreshing: isAgyRefreshing(),
-    providers,
-    settings: state.settings,
-    dataFilePath: STATE_FILE,
-  };
-}
-
-export async function getLocalPathsInfo(): Promise<LocalPathInfo[]> {
-  const state = loadState();
-  const scans = await scanAllAdapters(false);
-  return scans.map((scan) => {
-    const adapter = PROVIDER_ADAPTERS.find((a) => a.id === scan.providerId)!;
-    return {
-      providerId: scan.providerId,
-      name: PROVIDER_META[scan.providerId].name,
-      defaultPaths: adapter.getDefaultPaths(),
-      customPath: state.settings.customPaths[scan.providerId] ?? null,
-      matchedPath: scan.matchedPath,
-      detected: scan.detected,
-      filesScanned: scan.filesScanned,
-      syncCapability: scan.syncCapability,
-      note: scan.note,
+  if (!cachedScans || nowMs - cachedScans.ts >= CACHE_TTL_MS) {
+    const { customPaths } = state.settings;
+    cachedScans = {
+      ts: nowMs,
+      results: PROVIDER_ADAPTERS.map((a) => a.scan({ customPath: customPaths[a.id] ?? null, nowMs })),
     };
-  });
+  }
+  return cachedScans.results;
+}
+
+export function getDashboard(options: { demo?: boolean; forceScan?: boolean } = {}): DashboardResponse {
+  const state = loadState();
+  // Before the demo check, so a folder changed in demo mode is read on the switch back to live
+  if (options.forceScan) cachedScans = null;
+  if (options.demo) return buildDemoDashboard(state.settings);
+
+  const providers = scanAllAdapters(state).map((scan) =>
+    mergeProvider(scan, state, Date.now()),
+  );
+  return { mode: 'live', refreshing: isAgyRefreshing(), providers, settings: state.settings };
+}
+
+/** Re-reads the local logs now and asks `agy` for fresh limits in the background. */
+export function rescan(): DashboardResponse {
+  triggerAgyRefresh(true);
+  return getDashboard({ forceScan: true });
+}
+
+export function getLocalPathsInfo(): LocalPathInfo[] {
+  return scanAllAdapters(loadState()).map((scan, i) => ({
+    providerId: scan.providerId,
+    name: PROVIDER_META[scan.providerId].name,
+    defaultPaths: PROVIDER_ADAPTERS[i].getDefaultPaths(),
+    detected: scan.detected,
+    filesScanned: scan.filesScanned,
+  }));
 }

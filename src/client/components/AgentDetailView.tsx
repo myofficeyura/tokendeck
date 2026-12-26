@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
@@ -8,13 +8,13 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
-import type { ProviderId, ProviderManualState, ProviderView } from '../../shared/types.js';
+import type { DashboardResponse, ProviderId, ProviderManualState, ProviderView } from '../../shared/types.js';
 import { parseSmartPaste } from '../../shared/smartPaste.js';
 import {
   formatRelativeTime,
   formatShortEndDate,
   formatTokens,
-  statusColorClasses,
+  STATUS_COLORS,
 } from '../lib/format.js';
 import { QuotaBar } from './QuotaBar.tsx';
 
@@ -23,24 +23,31 @@ type ActivityRange = '7d' | '30d' | 'lifetime' | 'custom';
 
 interface AgentDetailViewProps {
   provider: ProviderView;
+  mode: DashboardResponse['mode'];
   section: DetailSection;
   customPath: string;
   privacyShield: boolean;
-  isDemo: boolean;
   nowMs: number;
   installingHook: boolean;
   onSectionChange: (section: DetailSection) => void;
+  /** Resolves to whether the save worked; `customPath` is only passed when it was edited */
   onSaveManual: (
     providerId: ProviderId,
     manual: ProviderManualState,
-    customPath: string | null,
-  ) => Promise<void>;
+    customPath?: string,
+  ) => Promise<boolean>;
   onInstallClaudeHook: () => void;
 }
 
 const USAGE_URLS: Partial<Record<ProviderId, { label: string; url: string }>> = {
   anthropic: { label: 'claude.ai/settings/usage', url: 'https://claude.ai/settings/usage' },
   openai: { label: 'chatgpt.com/codex/settings/usage', url: 'https://chatgpt.com/codex/settings/usage' },
+};
+
+const SYNC_SOURCES: Record<ProviderId, { name: string; defaultPath: string }> = {
+  anthropic: { name: 'Official Claude Code statusLine hook', defaultPath: '~/.claude/projects' },
+  openai: { name: 'Codex rollout rate_limits logs', defaultPath: '~/.codex/sessions' },
+  antigravity: { name: 'Official `agy usage --json` CLI', defaultPath: '~/.gemini/antigravity' },
 };
 
 function toDateInput(d: Date): string {
@@ -52,10 +59,10 @@ function toDateInput(d: Date): string {
 
 export function AgentDetailView({
   provider,
+  mode,
   section,
   customPath,
   privacyShield,
-  isDemo,
   nowMs,
   installingHook,
   onSectionChange,
@@ -63,9 +70,10 @@ export function AgentDetailView({
   onInstallClaudeHook,
 }: AgentDetailViewProps) {
   const [pasteText, setPasteText] = useState('');
-  const [creditsInput, setCreditsInput] = useState('');
-  const [planInput, setPlanInput] = useState('');
-  const [pathInput, setPathInput] = useState('');
+  // null means untouched: the field shows the live value and is left out of the save
+  const [creditsInput, setCreditsInput] = useState<string | null>(null);
+  const [planInput, setPlanInput] = useState<string | null>(null);
+  const [pathInput, setPathInput] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [range, setRange] = useState<ActivityRange>('lifetime');
@@ -76,17 +84,7 @@ export function AgentDetailView({
   });
   const [customTo, setCustomTo] = useState(() => toDateInput(new Date()));
 
-  useEffect(() => {
-    setPasteText('');
-    setCreditsInput(provider.credits.balanceUsd !== null ? String(provider.credits.balanceUsd) : '');
-    setPlanInput(provider.planLabel ?? '');
-    setPathInput(customPath);
-  }, [provider.id, provider.credits.balanceUsd, provider.planLabel, customPath]);
-
-  const parsed = useMemo(() => {
-    if (!pasteText.trim()) return { patch: {}, summary: [] as string[] };
-    return parseSmartPaste(pasteText, provider.id);
-  }, [pasteText, provider.id]);
+  const parsed = useMemo(() => parseSmartPaste(pasteText, provider.id), [pasteText, provider.id]);
 
   const filteredHistory = useMemo(() => {
     const all = [...provider.dailyHistory].sort((a, b) => b.date.localeCompare(a.date));
@@ -112,48 +110,31 @@ export function AgentDetailView({
     return { tokens, sessions };
   }, [filteredHistory]);
 
-  const colors = statusColorClasses(provider.status);
+  const colors = STATUS_COLORS[provider.status];
   const usageLink = USAGE_URLS[provider.id];
   const showGreenSync = provider.syncMode === 'auto_synced';
 
-  const syncMechanismLabel =
-    provider.id === 'anthropic'
-      ? 'Official Claude Code statusLine hook'
-      : provider.id === 'openai'
-        ? 'Codex rollout rate_limits logs'
-        : 'Official `agy usage --json` CLI';
-
   const handleApplyPaste = async () => {
-    if (parsed.summary.length === 0) return;
     setSaving(true);
-    try {
-      await onSaveManual(provider.id, parsed.patch, pathInput.trim() || null);
-      setPasteText('');
-    } finally {
-      setSaving(false);
-    }
+    if (await onSaveManual(provider.id, parsed.patch)) setPasteText('');
+    setSaving(false);
   };
 
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
+    const manual: ProviderManualState = {};
+    if (planInput !== null) manual.planLabel = planInput.trim() || null;
+    if (creditsInput !== null) manual.creditsBalanceUsd = creditsInput ? Number(creditsInput) : null;
     setSaving(true);
-    try {
-      const bal = creditsInput.trim() ? Number(creditsInput.trim()) : null;
-      await onSaveManual(
-        provider.id,
-        {
-          planLabel: planInput.trim() || null,
-          creditsBalanceUsd: bal !== null && Number.isFinite(bal) ? bal : null,
-        },
-        pathInput.trim() || null,
-      );
-      onSectionChange('overview');
-    } finally {
-      setSaving(false);
-    }
+    const saved = await onSaveManual(provider.id, manual, pathInput?.trim());
+    setSaving(false);
+    if (!saved) return;
+    setPlanInput(null);
+    setCreditsInput(null);
+    setPathInput(null);
+    onSectionChange('overview');
   };
 
-  // Level 2: Merged Sync & Credits (fewer taps!)
   if (section === 'sync') {
     return (
       <div className="view-slide-in space-y-4">
@@ -161,7 +142,7 @@ export function AgentDetailView({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-zinc-100">Automatic Live Sync</h2>
-              <p className="mt-0.5 text-xs text-zinc-500">{syncMechanismLabel}</p>
+              <p className="mt-0.5 text-xs text-zinc-500">{SYNC_SOURCES[provider.id].name}</p>
             </div>
             <span
               className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] ${
@@ -205,7 +186,6 @@ export function AgentDetailView({
           {provider.note && <p className="text-xs leading-relaxed text-zinc-400">{provider.note}</p>}
         </div>
 
-        {/* Smart Paste */}
         <div className="rounded-2xl border border-white/10 bg-[#111114] p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -255,7 +235,6 @@ export function AgentDetailView({
           )}
         </div>
 
-        {/* Plan, Credits & Custom Log Path */}
         <form onSubmit={handleSavePlan} className="rounded-2xl border border-white/10 bg-[#111114] p-5 space-y-4">
           <h3 className="text-sm font-semibold text-zinc-100">Plan, Credits &amp; Path</h3>
 
@@ -264,7 +243,7 @@ export function AgentDetailView({
               <label className="text-xs font-medium text-zinc-400">Plan Label</label>
               <input
                 type="text"
-                value={planInput}
+                value={planInput ?? provider.planLabel ?? ''}
                 onChange={(e) => setPlanInput(e.target.value)}
                 placeholder="Pro / Plus / Max"
                 className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
@@ -277,7 +256,7 @@ export function AgentDetailView({
                 type="number"
                 min={0}
                 step="0.01"
-                value={creditsInput}
+                value={creditsInput ?? provider.credits.balanceUsd ?? ''}
                 onChange={(e) => setCreditsInput(e.target.value)}
                 placeholder="0.00"
                 className={`mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-sm text-zinc-100 outline-none focus:border-zinc-500 ${
@@ -291,9 +270,9 @@ export function AgentDetailView({
             <label className="text-xs font-medium text-zinc-400">Local Log Path (optional)</label>
             <input
               type="text"
-              value={pathInput}
+              value={pathInput ?? customPath}
               onChange={(e) => setPathInput(e.target.value)}
-              placeholder={provider.pathsChecked[0] ?? ''}
+              placeholder={SYNC_SOURCES[provider.id].defaultPath}
               className={`mt-1.5 w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-zinc-500 ${
                 privacyShield ? 'privacy-blur' : 'privacy-clear'
               }`}
@@ -312,14 +291,12 @@ export function AgentDetailView({
     );
   }
 
-  // Level 2: Activity & Tokens (with compact velocity sparkline)
   if (section === 'activity') {
     const maxScore = Math.max(
       1,
       ...filteredHistory.map((d) => (d.tokens > 0 ? d.tokens : d.sessions)),
     );
-    const sparkValues = provider.sparkline5h.length > 0 ? provider.sparkline5h : [];
-    const sparkMax = Math.max(1, ...sparkValues);
+    const sparkMax = Math.max(1, ...provider.sparkline5h);
 
     return (
       <div className="view-slide-in space-y-4">
@@ -386,8 +363,7 @@ export function AgentDetailView({
             </div>
           </div>
 
-          {/* 5-hour Token Velocity Sparkline */}
-          {sparkValues.some((v) => v > 0) && (
+          {provider.sparkline5h.some((v) => v > 0) && (
             <div className="rounded-xl border border-white/8 bg-[#09090B] px-3.5 py-3">
               <div className="mb-2 flex items-center justify-between font-mono text-[10.5px]">
                 <span className="text-zinc-500">5h token velocity (30m buckets)</span>
@@ -396,7 +372,7 @@ export function AgentDetailView({
                 </span>
               </div>
               <svg viewBox="0 0 200 38" className="h-9 w-full" aria-label="5-hour token velocity sparkline">
-                {sparkValues.map((v, i) => {
+                {provider.sparkline5h.map((v, i) => {
                   const barH = Math.max(v > 0 ? 4 : 2, Math.round((v / sparkMax) * 34));
                   const x = i * 20 + 2;
                   const y = 36 - barH;
@@ -464,7 +440,6 @@ export function AgentDetailView({
     );
   }
 
-  // Level 1 Overview: Calm summary + 2 clean menu rows
   return (
     <div className="view-slide-in space-y-5">
       <div className={`rounded-2xl border bg-[#111114] p-6 ${colors.border}`}>
@@ -511,8 +486,8 @@ export function AgentDetailView({
                 />
                 <QuotaBar
                   label="Weekly"
-                  usedPercent={typeof sub.weeklyUsedPercent === 'number' ? sub.weeklyUsedPercent : null}
-                  resetsAt={sub.weeklyResetsAt ?? null}
+                  usedPercent={sub.weeklyUsedPercent}
+                  resetsAt={sub.weeklyResetsAt}
                   windowMinutes={10080}
                   nowMs={nowMs}
                   privacyShield={privacyShield}
@@ -526,7 +501,7 @@ export function AgentDetailView({
               label="5-hour"
               usedPercent={provider.fiveHour.usedPercent}
               resetsAt={provider.fiveHour.resetsAt}
-              windowMinutes={provider.fiveHour.windowMinutes || 300}
+              windowMinutes={provider.fiveHour.windowMinutes}
               nowMs={nowMs}
               usingCredits={provider.credits.usingCredits}
               creditsBalanceUsd={provider.credits.balanceUsd}
@@ -536,14 +511,14 @@ export function AgentDetailView({
               label="Weekly"
               usedPercent={provider.weekly.usedPercent}
               resetsAt={provider.weekly.resetsAt}
-              windowMinutes={provider.weekly.windowMinutes || 10080}
+              windowMinutes={provider.weekly.windowMinutes}
               nowMs={nowMs}
               privacyShield={privacyShield}
             />
           </div>
         )}
 
-        {!isDemo && provider.id === 'anthropic' && !provider.hookStatus?.installed && (
+        {mode === 'live' && provider.id === 'anthropic' && !provider.hookStatus?.installed && (
           <button
             type="button"
             disabled={installingHook}
@@ -556,7 +531,6 @@ export function AgentDetailView({
         )}
       </div>
 
-      {/* 2 Clean Grouped Rows (Merged Sync & Credits + Activity) */}
       <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
         <button
           type="button"

@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 
@@ -63,48 +61,37 @@ Options:
   }
 }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const serverEntry = path.resolve(__dirname, '..', 'dist', 'server', 'index.js');
-const hookEntry = path.resolve(__dirname, '..', 'dist', 'server', 'claudeHook.js');
-
-if (!fs.existsSync(serverEntry)) {
+if (!fs.existsSync(new URL('../dist/server/index.js', import.meta.url))) {
   console.error('tokendeck build not found. Run `npm run build` first.');
   process.exit(1);
 }
 
 if (installHookOnly) {
-  const { installClaudeHook } = await import(new URL(`file://${hookEntry.replace(/\\/g, '/')}`).href);
-  const res = installClaudeHook();
-  console.log(`\n  ${res.message}`);
-  console.log(`  Script:   ${res.scriptPath}`);
-  console.log(`  Settings: ${res.settingsPath}\n`);
-  process.exit(0);
-}
-
-function launchBrowser(targetUrl) {
+  const { installClaudeHook } = await import('../dist/server/claudeHook.js');
   try {
-    if (process.platform === 'win32') {
-      spawn('cmd', ['/c', 'start', '', targetUrl], {
-        detached: true,
-        stdio: 'ignore',
-      }).unref();
-    } else if (process.platform === 'darwin') {
-      spawn('open', [targetUrl], {
-        detached: true,
-        stdio: 'ignore',
-      }).unref();
-    } else {
-      spawn('xdg-open', [targetUrl], {
-        detached: true,
-        stdio: 'ignore',
-      }).unref();
-    }
-  } catch {
-    // Non-fatal in headless environments
+    const res = installClaudeHook();
+    console.log(`\n  ${res.message}`);
+    console.log(`  Script:   ${res.scriptPath}`);
+    console.log(`  Settings: ${res.settingsPath}\n`);
+    process.exit(0);
+  } catch (err) {
+    console.error(`\n  ${err instanceof Error ? err.message : err}\n`);
+    process.exit(1);
   }
 }
 
-const { startServer, checkForUpdates } = await import(new URL(`file://${serverEntry.replace(/\\/g, '/')}`).href);
+function launchBrowser(targetUrl) {
+  const [cmd, args] =
+    process.platform === 'win32'
+      ? ['cmd', ['/c', 'start', '', targetUrl]]
+      : [process.platform === 'darwin' ? 'open' : 'xdg-open', [targetUrl]];
+  spawn(cmd, args, { detached: true, stdio: 'ignore' })
+    // Without a browser opener (servers, containers) the printed URL is enough
+    .on('error', () => {})
+    .unref();
+}
+
+const { startServer, checkForUpdates } = await import('../dist/server/index.js');
 
 if (checkUpdateOnly) {
   const res = await checkForUpdates();
@@ -139,8 +126,7 @@ try {
 
   let trayStop = () => {};
   if (tray) {
-    const trayEntry = path.resolve(__dirname, '..', 'dist', 'server', 'tray.js');
-    const { launchSystemTray } = await import(new URL(`file://${trayEntry.replace(/\\/g, '/')}`).href);
+    const { launchSystemTray } = await import('../dist/server/tray.js');
     const t = launchSystemTray(port);
     console.log(`  Tray: ${t.message}`);
     trayStop = t.stop;
@@ -154,7 +140,7 @@ try {
   const shutdown = () => {
     trayStop();
     server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 1500).unref();
+    server.closeAllConnections();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

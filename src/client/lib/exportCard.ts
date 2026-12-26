@@ -1,23 +1,6 @@
 import type { DashboardResponse } from '../../shared/types.js';
 import { formatCurrency, formatTokens } from './format.js';
 
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
 export function renderUsageCardToCanvas(
   canvas: HTMLCanvasElement,
   data: DashboardResponse,
@@ -44,7 +27,8 @@ export function renderUsageCardToCanvas(
   }
 
   const pad = 54;
-  roundRect(ctx, pad, pad, W - pad * 2, H - pad * 2, 26);
+  ctx.beginPath();
+  ctx.roundRect(pad, pad, W - pad * 2, H - pad * 2, 26);
   ctx.fillStyle = '#111114';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.09)';
@@ -57,7 +41,8 @@ export function renderUsageCardToCanvas(
 
   // Brand row
   ctx.fillStyle = '#34D399';
-  roundRect(ctx, innerX, y - 17, 14, 14, 4);
+  ctx.beginPath();
+  ctx.roundRect(innerX, y - 17, 14, 14, 4);
   ctx.fill();
 
   ctx.fillStyle = '#FAFAFA';
@@ -134,12 +119,14 @@ export function renderUsageCardToCanvas(
 
     const barY = ry + 60;
     const barH = 16;
-    roundRect(ctx, innerX, barY, innerW, barH, barH / 2);
+    ctx.beginPath();
+    ctx.roundRect(innerX, barY, innerW, barH, barH / 2);
     ctx.fillStyle = 'rgba(255,255,255,0.07)';
     ctx.fill();
 
     if (leftPct !== null && leftPct > 0) {
-      roundRect(ctx, innerX, barY, (innerW * leftPct) / 100, barH, barH / 2);
+      ctx.beginPath();
+      ctx.roundRect(innerX, barY, (innerW * leftPct) / 100, barH, barH / 2);
       ctx.fillStyle = barColor;
       ctx.fill();
     }

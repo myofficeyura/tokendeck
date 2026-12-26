@@ -19,7 +19,7 @@ function ipPriority(name: string, ip: string): number {
   return 3;
 }
 
-export function getLanIpv4Addresses(): string[] {
+function getLanIpv4Addresses(): string[] {
   const nets = os.networkInterfaces();
   const candidates: Array<{ ip: string; priority: number }> = [];
   const seen = new Set<string>();
@@ -43,7 +43,7 @@ function getAdbBin(): string {
   return process.platform === 'win32' ? 'adb.exe' : 'adb';
 }
 
-export async function detectAdbStatus(): Promise<{
+async function detectAdbStatus(): Promise<{
   adbAvailable: boolean;
   devices: AdbDevice[];
 }> {
@@ -74,16 +74,15 @@ export async function detectAdbStatus(): Promise<{
   }
 }
 
-export async function runAdbReverse(
+async function runAdbReverse(
   port: number,
-  opts?: { serial?: string; openOnPhone?: boolean },
-): Promise<{ ok: boolean; message: string; connectedSerials: string[] }> {
+  serial?: string,
+): Promise<{ ok: boolean; message: string }> {
   const adb = await detectAdbStatus();
   if (!adb.adbAvailable) {
     return {
       ok: false,
       message: 'ADB not found. Install Android Platform Tools to use USB cable mode.',
-      connectedSerials: [],
     };
   }
 
@@ -96,20 +95,18 @@ export async function runAdbReverse(
         unauthorized.length > 0
           ? 'Phone detected, but USB debugging is not authorized yet. Tap Allow on your phone.'
           : 'No Android phone detected over USB. Enable USB debugging and plug in a data cable.',
-      connectedSerials: [],
     };
   }
 
-  const targets = opts?.serial ? ready.filter((d) => d.serial === opts.serial) : ready;
+  const targets = serial ? ready.filter((d) => d.serial === serial) : ready;
   if (targets.length === 0) {
     return {
       ok: false,
       message: 'Selected USB device is no longer connected.',
-      connectedSerials: [],
     };
   }
 
-  const connectedSerials: string[] = [];
+  let connected = 0;
   const errors: string[] = [];
 
   for (const device of targets) {
@@ -118,24 +115,22 @@ export async function runAdbReverse(
         timeout: 4000,
         windowsHide: true,
       });
-      if (opts?.openOnPhone) {
-        await execFileAsync(
-          getAdbBin(),
-          [
-            '-s',
-            device.serial,
-            'shell',
-            'am',
-            'start',
-            '-a',
-            'android.intent.action.VIEW',
-            '-d',
-            `http://localhost:${port}/?desk=1`,
-          ],
-          { timeout: 4000, windowsHide: true },
-        ).catch(() => {});
-      }
-      connectedSerials.push(device.serial);
+      await execFileAsync(
+        getAdbBin(),
+        [
+          '-s',
+          device.serial,
+          'shell',
+          'am',
+          'start',
+          '-a',
+          'android.intent.action.VIEW',
+          '-d',
+          `http://localhost:${port}/?desk=1`,
+        ],
+        { timeout: 4000, windowsHide: true },
+      ).catch(() => {});
+      connected++;
     } catch (err) {
       errors.push(
         `${device.model ?? device.serial}: ${err instanceof Error ? err.message : 'adb reverse failed'}`,
@@ -143,117 +138,78 @@ export async function runAdbReverse(
     }
   }
 
-  if (connectedSerials.length === 0) {
+  if (connected === 0) {
     return {
       ok: false,
       message: errors[0] ?? 'Failed to establish USB reverse tunnel.',
-      connectedSerials: [],
     };
   }
 
   return {
     ok: true,
-    message: opts?.openOnPhone
-      ? `USB connected & opened on ${connectedSerials.length} phone${connectedSerials.length > 1 ? 's' : ''}.`
-      : `USB reverse tunnel active on tcp:${port}.`,
-    connectedSerials,
+    message: `USB connected & opened on ${connected} phone${connected > 1 ? 's' : ''}.`,
   };
 }
 
 export class PhoneBridgeManager {
-  private readonly app: Express;
-  private readonly port: number;
-  private lanServers: http.Server[] = [];
-  private lanIps: string[] = [];
-  private usbReversed = false;
+  private lan: Array<{ ip: string; server: http.Server }> = [];
+  private lanChange: Promise<unknown> = Promise.resolve();
 
-  constructor(app: Express, port: number) {
-    this.app = app;
-    this.port = port;
-  }
+  constructor(
+    private readonly app: Express,
+    private readonly port: number,
+  ) {}
 
-  getLanUrls(): string[] {
-    return this.lanIps.map((ip) => `http://${ip}:${this.port}/?desk=1`);
-  }
-
-  async enableLan(): Promise<PhoneBridgeStatus> {
-    if (this.lanServers.length > 0) {
-      return this.getStatus();
-    }
-
-    const ips = getLanIpv4Addresses();
-    const openedServers: http.Server[] = [];
-    const openedIps: string[] = [];
-
-    for (const ip of ips) {
-      const srv = await new Promise<http.Server | null>((resolve) => {
-        const s = http.createServer(this.app);
-        const onError = () => {
-          s.close();
-          resolve(null);
-        };
-        s.once('error', onError);
-        s.listen(this.port, ip, () => {
-          s.removeListener('error', onError);
-          resolve(s);
-        });
-      });
-      if (srv) {
-        openedServers.push(srv);
-        openedIps.push(ip);
-      }
-    }
-
-    this.lanServers = openedServers;
-    this.lanIps = openedIps;
+  /** Changes run one at a time: overlapping ones would lose track of an open LAN port. */
+  async setLan(enabled: boolean): Promise<PhoneBridgeStatus> {
+    const change = this.lanChange.then(() => (enabled ? this.openLan() : this.closeLan()));
+    this.lanChange = change.catch(() => {});
+    await change;
     return this.getStatus();
   }
 
-  async disableLan(): Promise<PhoneBridgeStatus> {
-    const toClose = this.lanServers;
-    this.lanServers = [];
-    this.lanIps = [];
+  private async openLan(): Promise<void> {
+    if (this.lan.length > 0) return;
+    for (const ip of getLanIpv4Addresses()) {
+      const server = http.createServer(this.app);
+      const opened = await new Promise<boolean>((resolve) => {
+        server.on('error', () => resolve(false));
+        server.listen(this.port, ip, () => resolve(true));
+      });
+      if (opened) this.lan.push({ ip, server });
+    }
+  }
+
+  private async closeLan(): Promise<void> {
+    const open = this.lan;
+    this.lan = [];
     await Promise.all(
-      toClose.map(
-        (srv) =>
-          new Promise<void>((resolve) => {
-            srv.close(() => resolve());
-            setTimeout(resolve, 600).unref();
+      open.map(
+        ({ server }) =>
+          new Promise((resolve) => {
+            server.close(resolve);
+            // Open event streams would otherwise keep serving the phone
+            server.closeAllConnections();
           }),
       ),
     );
-    return this.getStatus();
   }
 
-  async connectUsb(opts?: {
-    serial?: string;
-    openOnPhone?: boolean;
-  }): Promise<{ ok: boolean; message: string; status: PhoneBridgeStatus }> {
-    const res = await runAdbReverse(this.port, opts);
-    if (res.ok) {
-      this.usbReversed = true;
-    }
-    const status = await this.getStatus();
-    return { ok: res.ok, message: res.message, status };
+  async connectUsb(
+    serial?: string,
+  ): Promise<{ ok: boolean; message: string; status: PhoneBridgeStatus }> {
+    const result = await runAdbReverse(this.port, serial);
+    return { ...result, status: await this.getStatus() };
   }
 
   async getStatus(): Promise<PhoneBridgeStatus> {
     const adb = await detectAdbStatus();
-    if (adb.devices.every((d) => d.state !== 'device')) {
-      this.usbReversed = false;
-    }
     return {
       port: this.port,
-      lanEnabled: this.lanServers.length > 0,
-      lanUrls: this.getLanUrls(),
+      lanEnabled: this.lan.length > 0,
+      lanUrls: this.lan.map(({ ip }) => `http://${ip}:${this.port}/?desk=1`),
       adbAvailable: adb.adbAvailable,
       adbDevices: adb.devices,
-      usbReversed: this.usbReversed,
-      usbUrl: `http://localhost:${this.port}/?desk=1`,
     };
-  }
-
-  async closeAll(): Promise<void> {
-    await this.disableLan();
   }
 }

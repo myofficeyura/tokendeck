@@ -5,85 +5,86 @@ export interface SmartPasteResult {
   summary: string[];
 }
 
-const MONTH_MAP: Record<string, number> = {
-  jan: 0, january: 0,
-  feb: 1, february: 1,
-  mar: 2, march: 2,
-  apr: 3, april: 3,
-  may: 4,
-  jun: 5, june: 5,
-  jul: 6, july: 6,
-  aug: 7, august: 7,
-  sep: 8, sept: 8, september: 8,
-  oct: 9, october: 9,
-  nov: 10, november: 10,
-  dec: 11, december: 11,
-};
-
-const WEEKDAY_MAP: Record<string, number> = {
-  sun: 0, sunday: 0,
-  mon: 1, monday: 1,
-  tue: 2, tues: 2, tuesday: 2,
-  wed: 3, wednesday: 3,
-  thu: 4, thur: 4, thurs: 4, thursday: 4,
-  fri: 5, friday: 5,
-  sat: 6, saturday: 6,
-};
-
-function clampPct(val: number): number {
-  if (!Number.isFinite(val)) return 0;
-  return Math.min(100, Math.max(0, Math.round(val)));
+interface Reading {
+  usedPercent?: number;
+  resetsAt?: string;
+  weeklyUsedPercent?: number;
+  weeklyResetsAt?: string;
 }
 
-function parsePercentFromSegment(segment: string): number | null {
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+const FIVE_HOUR = /\b(?:5|five)[\s-]*h(?:(?:ou)?rs?)?\b|\bsession\b/i;
+const WEEKLY = /\bweek(?:ly)?\b|\b(?:7|seven)[\s-]*d(?:ays?)?\b|\ball\s+models\b/i;
+const LABEL_START = new RegExp(`(?=${FIVE_HOUR.source}|${WEEKLY.source}|\\b(?:gemini|claude|gpt)\\b)`, 'i');
+
+/** Rewrites every reset time into a form that parseReset and the section labels can't misread. */
+function normalize(text: string): string {
+  return (
+    text
+      // "in 5h" is a duration, not the 5h section: turn "in 2 hr 14 min" into "in 134min"
+      .replace(
+        /\bin\s+(?:(\d+)\s*d(?:ays?)?(?![a-z])[\s,]*(?:and\s+)?)?(?:(\d+)\s*h(?:(?:ou)?rs?)?(?![a-z])[\s,]*(?:and\s+)?)?(?:(\d+)\s*m(?:in(?:ute)?s?)?(?![a-z]))?/gi,
+        (match, d = 0, h = 0, m = 0) => {
+          const minutes = Number(d) * 1440 + Number(h) * 60 + Number(m);
+          return minutes > 0 ? `in ${minutes}min ` : match;
+        },
+      )
+      // Codex prints "09:12 on 30 Dec"
+      .replace(/(\d{1,2}:\d{2})\s+on\s+(\d{1,2})\s+([a-z]{3,9})/gi, '$3 $2 at $1')
+      // The year always follows from the next matching date, and "2027" must not be read as an hour
+      .replace(/\b(\d{1,2}),?\s+20\d{2}\b/g, '$1')
+  );
+}
+
+/** One label with its numbers per segment, also when several share a line ("5h 13% weekly 59% left"). */
+function splitSegments(text: string): string[] {
+  return text.split(/\r?\n|[·•|;]+/).flatMap((line) => {
+    const labelAt = line.search(LABEL_START);
+    return labelAt >= 0 && labelAt < line.indexOf('%') ? line.split(LABEL_START) : [line];
+  });
+}
+
+function parsePercent(segment: string): number | null {
   const match = segment.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
   if (!match) return null;
   const raw = Number.parseFloat(match[1]);
-  if (!Number.isFinite(raw) || raw < 0 || raw > 100) return null;
+  if (raw > 100) return null;
 
-  const after = segment.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 18).toLowerCase();
-  const before = segment.slice(Math.max(0, (match.index ?? 0) - 18), match.index ?? 0).toLowerCase();
-  const isRemaining =
-    /\b(left|remaining|avail|available|free)\b/.test(after) ||
-    /\b(remaining|left)\b/.test(before);
-
-  return clampPct(isRemaining ? 100 - raw : raw);
+  const start = match.index ?? 0;
+  const end = start + match[0].length;
+  const before = segment.slice(Math.max(0, start - 18), start);
+  const after = segment.slice(end, end + 18).split('%')[0];
+  const isRemaining = /\b(left|remaining|avail|available|free)\b/i.test(after) || /\b(remaining|left)\b/i.test(before);
+  return Math.round(isRemaining ? 100 - raw : raw);
 }
 
 function parseTimeOfDay(hourRaw: string, minRaw: string | undefined, merRaw: string | undefined): { hour: number; minute: number } | null {
   let hour = Number(hourRaw);
   const minute = Number(minRaw || 0);
   const mer = merRaw?.toLowerCase();
-  if (!Number.isFinite(hour) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  if (hour > 23 || minute > 59) return null;
   if (mer === 'pm' && hour < 12) hour += 12;
   if (mer === 'am' && hour === 12) hour = 0;
   return { hour, minute };
 }
 
-function parseResetIso(
-  text: string,
-  nowMs: number,
-): { iso: string; label: string; durationMs: number } | null {
-  // 1. Relative duration: "resets in 3d 12h", "resets in 2h 14m", "in 45 min"
-  const relMatch = text.match(
-    /\b(?:resets?\s+in|in)\s+(?:(\d+)\s*(?:d|day|days)\s*)?(?:(\d+)\s*(?:h|hr|hrs|hour|hours)\s*)?(?:(\d+)\s*(?:m|min|mins|minute|minutes)\b)?/i,
-  );
-  if (relMatch && (relMatch[1] || relMatch[2] || relMatch[3])) {
-    const days = Number(relMatch[1] || 0);
-    const hours = Number(relMatch[2] || 0);
-    const mins = Number(relMatch[3] || 0);
-    const totalMs = (days * 86400 + hours * 3600 + mins * 60) * 1000;
-    if (totalMs > 0 && totalMs <= 30 * 86400 * 1000) {
-      const parts: string[] = [];
-      if (days) parts.push(`${days}d`);
-      if (hours) parts.push(`${hours}h`);
-      if (mins) parts.push(`${mins}m`);
-      return {
-        iso: new Date(nowMs + totalMs).toISOString(),
-        label: `Resets in ${parts.join(' ')}`,
-        durationMs: totalMs,
-      };
-    }
+function formatClock(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function parseReset(text: string, nowMs: number): { at: Date; label: string } | null {
+  // 1. Relative duration, already normalized to minutes
+  const minutes = Number(text.match(/\bin (\d+)min\b/)?.[1] ?? 0);
+  if (minutes > 0 && minutes <= 30 * 1440) {
+    const parts = [
+      [Math.floor(minutes / 1440), 'd'],
+      [Math.floor((minutes % 1440) / 60), 'h'],
+      [minutes % 60, 'm'],
+    ];
+    const label = parts.filter(([n]) => n).map(([n, unit]) => `${n}${unit}`).join(' ');
+    return { at: new Date(nowMs + minutes * 60_000), label: `Resets in ${label}` };
   }
 
   // 2. Month + day + optional time: "Resets Dec 30, 4:00 PM", "Resets Jan 2 at 11pm", "Resets Dec 30"
@@ -91,25 +92,14 @@ function parseResetIso(
     /\b(?:resets?\s*(?:on|at)?\s*)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:[,\s]+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?\b/i,
   );
   if (monthMatch) {
-    const month = MONTH_MAP[monthMatch[1].toLowerCase()];
+    const month = MONTHS.indexOf(monthMatch[1].slice(0, 3).toLowerCase());
     const day = Number(monthMatch[2]);
-    if (month !== undefined && day >= 1 && day <= 31) {
-      const tod = monthMatch[3] ? parseTimeOfDay(monthMatch[3], monthMatch[4], monthMatch[5]) : { hour: 0, minute: 0 };
-      if (tod) {
-        const now = new Date(nowMs);
-        const candidate = new Date(now.getFullYear(), month, day, tod.hour, tod.minute, 0, 0);
-        if (candidate.getTime() <= nowMs) {
-          candidate.setFullYear(candidate.getFullYear() + 1);
-        }
-        const short = candidate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-        const hh = String(candidate.getHours()).padStart(2, '0');
-        const mm = String(candidate.getMinutes()).padStart(2, '0');
-        return {
-          iso: candidate.toISOString(),
-          label: `Resets ${short} ${hh}:${mm}`,
-          durationMs: candidate.getTime() - nowMs,
-        };
-      }
+    const tod = parseTimeOfDay(monthMatch[3] ?? '0', monthMatch[4], monthMatch[5]);
+    if (tod && day >= 1 && day <= 31) {
+      const at = new Date(new Date(nowMs).getFullYear(), month, day, tod.hour, tod.minute);
+      if (at.getTime() <= nowMs) at.setFullYear(at.getFullYear() + 1);
+      const date = at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      return { at, label: `Resets ${date} ${formatClock(at)}` };
     }
   }
 
@@ -118,28 +108,13 @@ function parseResetIso(
     /\b(?:resets?\s*(?:on|at)?\s*)?(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)(?:[,\s]+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?\b/i,
   );
   if (weekdayMatch) {
-    const targetDay = WEEKDAY_MAP[weekdayMatch[1].toLowerCase()];
-    if (targetDay !== undefined) {
-      const tod = weekdayMatch[2]
-        ? parseTimeOfDay(weekdayMatch[2], weekdayMatch[3], weekdayMatch[4])
-        : { hour: 0, minute: 0 };
-      if (tod) {
-        const candidate = new Date(nowMs);
-        candidate.setHours(tod.hour, tod.minute, 0, 0);
-        let diffDays = (targetDay - candidate.getDay() + 7) % 7;
-        if (diffDays === 0 && candidate.getTime() <= nowMs) {
-          diffDays = 7;
-        }
-        candidate.setDate(candidate.getDate() + diffDays);
-        const dayName = candidate.toLocaleDateString('en-US', { weekday: 'short' });
-        const hh = String(candidate.getHours()).padStart(2, '0');
-        const mm = String(candidate.getMinutes()).padStart(2, '0');
-        return {
-          iso: candidate.toISOString(),
-          label: `Resets ${dayName} ${hh}:${mm}`,
-          durationMs: candidate.getTime() - nowMs,
-        };
-      }
+    const tod = parseTimeOfDay(weekdayMatch[2] ?? '0', weekdayMatch[3], weekdayMatch[4]);
+    if (tod) {
+      const at = new Date(nowMs);
+      at.setHours(tod.hour, tod.minute, 0, 0);
+      const diffDays = (WEEKDAYS.indexOf(weekdayMatch[1].slice(0, 3).toLowerCase()) - at.getDay() + 7) % 7;
+      at.setDate(at.getDate() + (diffDays === 0 && at.getTime() <= nowMs ? 7 : diffDays));
+      return { at, label: `Resets ${at.toLocaleDateString('en-US', { weekday: 'short' })} ${formatClock(at)}` };
     }
   }
 
@@ -150,18 +125,10 @@ function parseResetIso(
   if (clockMatch) {
     const tod = parseTimeOfDay(clockMatch[1], clockMatch[2], clockMatch[3]);
     if (tod) {
-      const candidate = new Date(nowMs);
-      candidate.setHours(tod.hour, tod.minute, 0, 0);
-      if (candidate.getTime() <= nowMs) {
-        candidate.setDate(candidate.getDate() + 1);
-      }
-      const hh = String(candidate.getHours()).padStart(2, '0');
-      const mm = String(candidate.getMinutes()).padStart(2, '0');
-      return {
-        iso: candidate.toISOString(),
-        label: `Resets at ${hh}:${mm}`,
-        durationMs: candidate.getTime() - nowMs,
-      };
+      const at = new Date(nowMs);
+      at.setHours(tod.hour, tod.minute, 0, 0);
+      if (at.getTime() <= nowMs) at.setDate(at.getDate() + 1);
+      return { at, label: `Resets at ${formatClock(at)}` };
     }
   }
 
@@ -169,21 +136,10 @@ function parseResetIso(
 }
 
 function parseCreditsUsd(text: string): number | null {
-  const labeled = text.match(
-    /(?:credits?|extra\s*usage|balance|overflow)[^\d$]{0,20}\$\s*(\d+(?:\.\d{1,2})?)/i,
-  );
-  if (labeled) {
-    const n = Number.parseFloat(labeled[1]);
-    if (Number.isFinite(n) && n >= 0) return Number(n.toFixed(2));
-  }
-
-  const anyDollar = text.match(/\$\s*(\d+(?:\.\d{1,2})?)/);
-  if (anyDollar) {
-    const n = Number.parseFloat(anyDollar[1]);
-    if (Number.isFinite(n) && n >= 0) return Number(n.toFixed(2));
-  }
-
-  return null;
+  const match =
+    text.match(/(?:credits?|extra\s*usage|balance|overflow)[^\d$]{0,20}\$\s*(\d[\d,]*(?:\.\d{1,2})?)/i) ??
+    text.match(/\$\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+  return match ? Number.parseFloat(match[1].replace(/,/g, '')) : null;
 }
 
 export function parseSmartPaste(
@@ -191,134 +147,71 @@ export function parseSmartPaste(
   providerId: ProviderId,
   nowMs = Date.now(),
 ): SmartPasteResult {
-  const text = rawText.trim();
+  const text = normalize(rawText);
+  const isAntigravity = providerId === 'antigravity';
   const patch: ProviderManualState = {};
   const summary: string[] = [];
-  if (!text) return { patch, summary };
+  const readings: Record<string, Reading> = {};
 
-  const lines = text
-    .split(/\r?\n|[·•|;]+/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  let pool = 'gemini';
+  let section: 'five_hour' | 'weekly' | null = null;
+  for (const segment of splitSegments(text)) {
+    const mentionedPool = /\bgemini\b/i.test(segment) ? 'gemini' : /\b(claude|gpt)\b/i.test(segment) ? 'claude_gpt' : null;
+    if (isAntigravity && mentionedPool) {
+      pool = mentionedPool;
+      section = null;
+    }
+    const isWeekly = WEEKLY.test(segment);
+    if (isWeekly !== FIVE_HOUR.test(segment)) section = isWeekly ? 'weekly' : 'five_hour';
 
-  // Special handling for Antigravity dual sub-quotas
-  if (providerId === 'antigravity') {
-    const subQuotas: NonNullable<ProviderManualState['subQuotas']> = {};
-
-    for (const line of lines) {
-      const lower = line.toLowerCase();
-      const pct = parsePercentFromSegment(line);
-      if (pct === null) continue;
-      const reset = parseResetIso(line, nowMs);
-
-      if (lower.includes('gemini')) {
-        subQuotas.gemini = { usedPercent: pct, ...(reset ? { resetsAt: reset.iso } : {}) };
-        summary.push(`Gemini: ${pct}% used`);
-      } else if (lower.includes('claude') || lower.includes('gpt')) {
-        subQuotas.claude_gpt = { usedPercent: pct, ...(reset ? { resetsAt: reset.iso } : {}) };
-        summary.push(`Claude/GPT: ${pct}% used`);
+    const poolLabel = !isAntigravity ? '' : pool === 'gemini' ? 'Gemini ' : 'Claude/GPT ';
+    const reading = (readings[pool] ??= {});
+    const pct = parsePercent(segment);
+    if (pct !== null) {
+      const key = section === 'weekly' ? 'weeklyUsedPercent' : 'usedPercent';
+      if (reading[key] === undefined) {
+        reading[key] = pct;
+        summary.push(`${poolLabel}${section === 'weekly' ? 'Weekly' : '5h'}: ${pct}% used`);
       }
     }
 
-    if (Object.keys(subQuotas).length > 0) {
-      patch.subQuotas = subQuotas;
-    } else {
-      const firstPct = parsePercentFromSegment(text);
-      if (firstPct !== null) {
-        const reset = parseResetIso(text, nowMs);
-        patch.subQuotas = {
-          gemini: { usedPercent: firstPct, ...(reset ? { resetsAt: reset.iso } : {}) },
-        };
-        summary.push(`Gemini: ${firstPct}% used`);
+    const reset = parseReset(segment, nowMs);
+    if (reset) {
+      const weeklyReset = section === 'weekly' || (section === null && reset.at.getTime() - nowMs > 24 * 3_600_000);
+      const key = weeklyReset ? 'weeklyResetsAt' : 'resetsAt';
+      if (reading[key] === undefined) {
+        reading[key] = reset.at.toISOString();
+        summary.push(`${poolLabel}${weeklyReset ? 'Weekly' : '5h'}: ${reset.label}`);
       }
     }
-  } else {
-    // Section-aware parsing so 5h and Weekly limits AND their reset timers never collide
-    let currentSection: 'five_hour' | 'weekly' | null = null;
-    let fiveHourResetLabel: string | null = null;
-    let weeklyResetLabel: string | null = null;
-
-    for (const line of lines) {
-      const lower = line.toLowerCase();
-      const mentionsWeekly = /\b(week|weekly|7-?day|7d|all\s+models)\b/.test(lower);
-      const mentionsFiveHour = /\b(5h|5-?hour|current\s+session|session)\b/.test(lower);
-
-      if (mentionsWeekly && !mentionsFiveHour) {
-        currentSection = 'weekly';
-      } else if (mentionsFiveHour && !mentionsWeekly) {
-        currentSection = 'five_hour';
-      }
-
-      const pct = parsePercentFromSegment(line);
-      if (pct !== null) {
-        if (currentSection === 'weekly' && typeof patch.weeklyUsedPercent !== 'number') {
-          patch.weeklyUsedPercent = pct;
-          summary.push(`Weekly: ${pct}%`);
-        } else if (currentSection !== 'weekly' && typeof patch.fiveHourUsedPercent !== 'number') {
-          patch.fiveHourUsedPercent = pct;
-          summary.push(`5h: ${pct}% used`);
-        }
-      }
-
-      const reset = parseResetIso(line, nowMs);
-      if (reset) {
-        const target =
-          currentSection === 'weekly' || (currentSection === null && reset.durationMs > 24 * 3600_000)
-            ? 'weekly'
-            : 'five_hour';
-        if (target === 'weekly' && !patch.weeklyResetsAt) {
-          patch.weeklyResetsAt = reset.iso;
-          weeklyResetLabel = `Weekly: ${reset.label}`;
-        } else if (target === 'five_hour' && !patch.fiveHourResetsAt) {
-          patch.fiveHourResetsAt = reset.iso;
-          fiveHourResetLabel = reset.label;
-        }
-      }
-    }
-
-    // Fallback for inline "weekly 42%" without line breaks
-    if (typeof patch.weeklyUsedPercent !== 'number') {
-      const inlineWeekly = text.match(
-        /(?:week|weekly|7-?day|7d)[^%\n]{0,24}?(\d{1,3}(?:\.\d+)?)\s*%/i,
-      );
-      if (inlineWeekly) {
-        patch.weeklyUsedPercent = clampPct(Number.parseFloat(inlineWeekly[1]));
-        summary.push(`Weekly: ${patch.weeklyUsedPercent}%`);
-      }
-    }
-
-    if (!patch.fiveHourResetsAt && !patch.weeklyResetsAt) {
-      const fallbackReset = parseResetIso(text, nowMs);
-      if (fallbackReset) {
-        if (fallbackReset.durationMs > 24 * 3600_000) {
-          patch.weeklyResetsAt = fallbackReset.iso;
-          weeklyResetLabel = `Weekly: ${fallbackReset.label}`;
-        } else {
-          patch.fiveHourResetsAt = fallbackReset.iso;
-          fiveHourResetLabel = fallbackReset.label;
-        }
-      }
-    }
-
-    if (fiveHourResetLabel) summary.push(fiveHourResetLabel);
-    if (weeklyResetLabel) summary.push(weeklyResetLabel);
   }
 
-  // Credits / dollar balance
+  const found = Object.entries(readings).filter(([, reading]) => Object.keys(reading).length > 0);
+  if (isAntigravity) {
+    if (found.length > 0) patch.subQuotas = Object.fromEntries(found);
+  } else if (found.length > 0) {
+    const { usedPercent, resetsAt, weeklyUsedPercent, weeklyResetsAt } = found[0][1];
+    if (usedPercent !== undefined) patch.fiveHourUsedPercent = usedPercent;
+    if (resetsAt) patch.fiveHourResetsAt = resetsAt;
+    if (weeklyUsedPercent !== undefined) patch.weeklyUsedPercent = weeklyUsedPercent;
+    if (weeklyResetsAt) patch.weeklyResetsAt = weeklyResetsAt;
+  }
+
   const credits = parseCreditsUsd(text);
   if (credits !== null) {
     patch.creditsBalanceUsd = credits;
     summary.push(`Credits: $${credits.toFixed(2)}`);
   }
 
-  // Credit overflow phrase detection
-  const lowerAll = text.toLowerCase();
   if (
-    /using\s+credits|extra\s+usage\s+(?:is\s+)?active|overflow\s+active/.test(lowerAll) ||
+    /using\s+credits|extra\s+usage\s+(?:is\s+)?active|overflow\s+active/i.test(text) ||
     (patch.fiveHourUsedPercent === 100 && credits !== null && credits > 0)
   ) {
     patch.usingCreditsOverride = true;
     summary.push('Using Credits');
+  } else if (patch.fiveHourUsedPercent !== undefined || patch.subQuotas) {
+    // A new reading without overflow ends an earlier pasted one
+    patch.usingCreditsOverride = null;
   }
 
   return { patch, summary };

@@ -2,37 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Eye, EyeOff, X } from 'lucide-react';
 import type { DashboardResponse } from '../../shared/types.js';
 import { renderUsageCardToCanvas } from '../lib/exportCard.js';
+import { useDialogFocus } from '../lib/useDialogFocus.js';
 
 interface ExportCardModalProps {
-  open: boolean;
-  data: DashboardResponse | null;
-  defaultPrivacyShield: boolean;
+  data: DashboardResponse;
   onClose: () => void;
 }
 
-export function ExportCardModal({
-  open,
-  data,
-  defaultPrivacyShield,
-  onClose,
-}: ExportCardModalProps) {
-  const [maskDollars, setMaskDollars] = useState(defaultPrivacyShield);
+export function ExportCardModal({ data, onClose }: ExportCardModalProps) {
+  const [maskDollars, setMaskDollars] = useState(data.settings.privacyShield);
   const [copied, setCopied] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dialogRef = useDialogFocus();
 
   useEffect(() => {
-    if (open) {
-      setMaskDollars(defaultPrivacyShield);
-      setCopied(false);
-    }
-  }, [open, defaultPrivacyShield]);
-
-  useEffect(() => {
-    if (!open || !data || !canvasRef.current) return;
-    renderUsageCardToCanvas(canvasRef.current, data, maskDollars);
-  }, [open, data, maskDollars]);
-
-  if (!open || !data) return null;
+    if (canvasRef.current) renderUsageCardToCanvas(canvasRef.current, data, maskDollars);
+  }, [data, maskDollars]);
 
   const handleDownload = () => {
     if (!canvasRef.current) return;
@@ -42,7 +27,7 @@ export function ExportCardModal({
     link.click();
   };
 
-  const handleCopy = async () => {
+  const handleCopy = () => {
     if (!canvasRef.current || !navigator.clipboard || typeof ClipboardItem === 'undefined') return;
     canvasRef.current.toBlob(async (blob) => {
       if (!blob) return;
@@ -60,17 +45,17 @@ export function ExportCardModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Export shareable PNG usage card"
-        className="relative z-10 flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/12 bg-[#111114]"
+        tabIndex={-1}
+        className="relative z-10 flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/12 bg-[#111114] outline-none"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 px-5 py-3.5">
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">Share Usage Card</h2>
-            <p className="text-[11px] text-zinc-500">
-              Rendered 100% locally · ready to post
-            </p>
+            <p className="text-[11px] text-zinc-500">Rendered on this device</p>
           </div>
           <button
             type="button"

@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 
-export interface TrayHandle {
-  ok: boolean;
+interface TrayHandle {
   message: string;
   stop: () => void;
 }
@@ -9,7 +8,6 @@ export interface TrayHandle {
 export function launchSystemTray(port: number): TrayHandle {
   if (process.platform !== 'win32') {
     return {
-      ok: false,
       message: 'Native system tray is Windows-only right now; use the live browser tab % on macOS/Linux.',
       stop: () => {},
     };
@@ -81,35 +79,22 @@ $timer.Start()
 [System.Windows.Forms.Application]::Run()
 `;
 
-  try {
-    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-WindowStyle', 'Hidden', '-Sta', '-EncodedCommand', encoded],
-      {
-        stdio: 'ignore',
-        windowsHide: true,
-      },
-    );
+  const child = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-WindowStyle',
+      'Hidden',
+      '-Sta',
+      '-EncodedCommand',
+      Buffer.from(psScript, 'utf16le').toString('base64'),
+    ],
+    { stdio: 'ignore', windowsHide: true },
+  );
+  child.on('error', (err) => console.error(`  Tray failed to start: ${err.message}`));
 
-    const stop = () => {
-      try {
-        if (!child.killed) child.kill();
-      } catch {
-        // Ignore
-      }
-    };
-
-    return {
-      ok: true,
-      message: 'System tray icon active (hover for live % left, click to open).',
-      stop,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Failed to start system tray icon.',
-      stop: () => {},
-    };
-  }
+  return {
+    message: 'System tray icon active (hover for live % left, click to open).',
+    stop: () => void child.kill(),
+  };
 }

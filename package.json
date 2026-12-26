@@ -32,6 +32,7 @@
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node bin/tokendeck.js",
+    "test": "tsx --test test/logic.test.ts",
     "typecheck": "tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build"

@@ -19,26 +19,28 @@ import type {
   AppSettings,
   DashboardResponse,
   LocalPathInfo,
-  ProviderId,
   UpdateCheckResult,
 } from '../../shared/types.js';
-import { checkUpdateApi, fetchLocalPaths } from '../lib/api.js';
+import { checkForUpdate, fetchLocalPaths } from '../lib/api.js';
 import { playQuotaChime } from '../lib/sound.js';
+import { useDialogFocus } from '../lib/useDialogFocus.js';
 
-export type SettingsPage = 'menu' | 'alerts' | 'paths' | 'data';
+const PAGE_TITLES = {
+  menu: 'Settings',
+  alerts: 'Alerts',
+  paths: 'Local Paths',
+  data: 'Data & Updates',
+};
 
 interface SettingsDrawerProps {
-  open: boolean;
-  mode: 'live' | 'demo';
   data: DashboardResponse;
-  settings: AppSettings;
-  privacyShield: boolean;
   oledDim: boolean;
   onClose: () => void;
   onToggleDemo: () => void;
   onTogglePrivacy: () => void;
   onToggleOledDim: () => void;
-  onSaveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  /** Resolves to whether the save worked */
+  onSaveSettings: (patch: Partial<AppSettings>) => Promise<boolean>;
   onTestAlert: () => void;
 }
 
@@ -73,12 +75,14 @@ function downloadFile(filename: string, content: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 500);
 }
 
+function askNotificationPermission() {
+  if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    void Notification.requestPermission();
+  }
+}
+
 export function SettingsDrawer({
-  open,
-  mode,
   data,
-  settings,
-  privacyShield,
   oledDim,
   onClose,
   onToggleDemo,
@@ -87,46 +91,33 @@ export function SettingsDrawer({
   onSaveSettings,
   onTestAlert,
 }: SettingsDrawerProps) {
-  const [page, setPage] = useState<SettingsPage>('menu');
-  const [customPaths, setCustomPaths] = useState<Partial<Record<ProviderId, string>>>(
-    settings.customPaths,
-  );
+  const { mode, settings } = data;
+  const { privacyShield } = settings;
+  const [page, setPage] = useState<keyof typeof PAGE_TITLES>('menu');
+  const [customPaths, setCustomPaths] = useState(settings.customPaths);
   const [alertsEnabled, setAlertsEnabled] = useState(settings.alertsEnabled);
   const [soundEnabled, setSoundEnabled] = useState(settings.soundEnabled);
   const [threshold, setThreshold] = useState(String(settings.warningThresholdPercent));
   const [pathsInfo, setPathsInfo] = useState<LocalPathInfo[]>([]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateResult, setUpdateResult] = useState<Partial<UpdateCheckResult> | null>(null);
   const [saving, setSaving] = useState(false);
+  const dialogRef = useDialogFocus();
 
   useEffect(() => {
-    if (!open) return;
-    setPage('menu');
-    setCustomPaths({ ...settings.customPaths });
-    setAlertsEnabled(settings.alertsEnabled);
-    setSoundEnabled(settings.soundEnabled);
-    setThreshold(String(settings.warningThresholdPercent));
-    setUpdateResult(null);
-    fetchLocalPaths()
-      .then(setPathsInfo)
-      .catch(() => setPathsInfo([]));
-  }, [open, settings]);
-
-  if (!open) return null;
+    fetchLocalPaths().then(setPathsInfo, () => {});
+  }, []);
 
   const handleSave = async () => {
     setSaving(true);
-    try {
-      await onSaveSettings({
-        customPaths,
-        alertsEnabled,
-        soundEnabled,
-        warningThresholdPercent: Math.min(99, Math.max(50, Number(threshold) || 85)),
-      });
-      onClose();
-    } finally {
-      setSaving(false);
-    }
+    const saved = await onSaveSettings({
+      customPaths,
+      alertsEnabled,
+      soundEnabled,
+      warningThresholdPercent: Math.min(99, Math.max(50, Number(threshold) || 85)),
+    });
+    setSaving(false);
+    if (saved) onClose();
   };
 
   const handleExportJson = () => {
@@ -164,38 +155,23 @@ export function SettingsDrawer({
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     try {
-      const res = await checkUpdateApi();
-      setUpdateResult(res);
-    } catch {
-      setUpdateResult({
-        currentVersion: '2.7.0',
-        latestVersion: null,
-        updateAvailable: false,
-        repoUrl: 'https://github.com/myofficeyura/tokendeck',
-        error: 'Update check is available from the host computer only.',
-      });
-    } finally {
-      setCheckingUpdate(false);
+      setUpdateResult(await checkForUpdate());
+    } catch (err) {
+      setUpdateResult({ error: (err as Error).message });
     }
+    setCheckingUpdate(false);
   };
-
-  const pageTitle =
-    page === 'alerts'
-      ? 'Alerts'
-      : page === 'paths'
-        ? 'Local Paths'
-        : page === 'data'
-          ? 'Data & Updates'
-          : 'Settings';
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]">
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0D0D10]"
+        tabIndex={-1}
+        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0D0D10] outline-none"
       >
         <div className="flex items-center justify-between border-b border-white/8 px-4 py-3.5">
           <div className="flex items-center gap-1.5">
@@ -209,7 +185,7 @@ export function SettingsDrawer({
                 <span>Settings</span>
               </button>
             )}
-            <h2 className="px-1 text-sm font-semibold text-zinc-100">{pageTitle}</h2>
+            <h2 className="px-1 text-sm font-semibold text-zinc-100">{PAGE_TITLES[page]}</h2>
           </div>
           <button
             type="button"
@@ -224,7 +200,6 @@ export function SettingsDrawer({
         <div className="flex-1 overflow-y-auto px-4 py-4">
           {page === 'menu' && (
             <div className="view-slide-back space-y-3.5">
-              {/* Quick Toggles */}
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
                 <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                   <div className="flex items-center gap-3">
@@ -278,7 +253,6 @@ export function SettingsDrawer({
                 </div>
               </div>
 
-              {/* Drill-down Menu */}
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
                 <button
                   type="button"
@@ -336,7 +310,10 @@ export function SettingsDrawer({
                   <input
                     type="checkbox"
                     checked={alertsEnabled}
-                    onChange={(e) => setAlertsEnabled(e.target.checked)}
+                    onChange={(e) => {
+                      setAlertsEnabled(e.target.checked);
+                      if (e.target.checked) askNotificationPermission();
+                    }}
                     className="h-4 w-4 accent-[#34D399]"
                   />
                 </label>
@@ -368,6 +345,7 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   onClick={() => {
+                    askNotificationPermission();
                     if (soundEnabled) playQuotaChime('reset');
                     onTestAlert();
                   }}

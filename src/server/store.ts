@@ -7,23 +7,34 @@ import type {
   ProviderId,
   ProviderManualState,
 } from '../shared/types.js';
-import { DEFAULT_PROMOS } from '../shared/promos.js';
 
 export const DATA_DIR = path.join(os.homedir(), '.tokendeck');
-export const STATE_FILE = path.join(DATA_DIR, 'state.json');
+const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
-export function createDefaultSettings(): AppSettings {
+export async function writeFileAtomic(filePath: string, data: string): Promise<void> {
+  const tmpFile = `${filePath}.${process.pid}.tmp`;
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.promises.writeFile(tmpFile, data);
+  try {
+    await fs.promises.rename(tmpFile, filePath);
+  } catch {
+    // Windows refuses the rename while another process holds the file open
+    await fs.promises.writeFile(filePath, data);
+    await fs.promises.rm(tmpFile, { force: true });
+  }
+}
+
+function createDefaultSettings(): AppSettings {
   return {
     privacyShield: false,
     alertsEnabled: false,
     soundEnabled: false,
     warningThresholdPercent: 85,
     customPaths: {},
-    promos: structuredClone(DEFAULT_PROMOS),
   };
 }
 
-export function createDefaultState(): PersistedState {
+function createDefaultState(): PersistedState {
   return {
     version: 2,
     settings: createDefaultSettings(),
@@ -46,8 +57,6 @@ function mergeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
         ? Math.round(raw.warningThresholdPercent)
         : defaults.warningThresholdPercent,
     customPaths: raw.customPaths && typeof raw.customPaths === 'object' ? { ...raw.customPaths } : {},
-    // Promos are locked to built-in verified rules
-    promos: structuredClone(DEFAULT_PROMOS),
   };
 }
 
@@ -68,7 +77,7 @@ export function loadState(): PersistedState {
   }
 }
 
-export function saveState(state: PersistedState): void {
+function saveState(state: PersistedState): void {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmpPath = `${STATE_FILE}.tmp`;
@@ -84,12 +93,11 @@ export function saveState(state: PersistedState): void {
   }
 }
 
-export function updateSettings(patch: Partial<AppSettings>): AppSettings {
+export function updateSettings(patch: Partial<AppSettings>): void {
   const state = loadState();
   state.settings = mergeSettings({
     ...state.settings,
     ...patch,
-    promos: structuredClone(DEFAULT_PROMOS),
     customPaths: patch.customPaths
       ? { ...state.settings.customPaths, ...patch.customPaths }
       : state.settings.customPaths,
@@ -102,29 +110,35 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   }
 
   saveState(state);
-  return state.settings;
 }
 
-export function updateProviderManual(
-  providerId: ProviderId,
-  patch: ProviderManualState,
-): ProviderManualState {
+export function updateProviderManual(providerId: ProviderId, patch: ProviderManualState): void {
   const state = loadState();
   const prev = state.manual[providerId] ?? {};
-  const next: ProviderManualState = {
+  const subQuotas = { ...prev.subQuotas };
+  // A new percentage must not inherit the previous reset time, which may already have passed
+  for (const [id, sub] of Object.entries(patch.subQuotas ?? {})) {
+    subQuotas[id] = {
+      ...subQuotas[id],
+      ...(sub.usedPercent != null && { resetsAt: null }),
+      ...(sub.weeklyUsedPercent != null && { weeklyResetsAt: null }),
+      ...sub,
+    };
+  }
+  // Only quota readings compete with live data by age; editing the plan or credits must not revive old ones
+  const hasQuotaReading =
+    patch.fiveHourUsedPercent != null ||
+    patch.weeklyUsedPercent != null ||
+    patch.subQuotas != null ||
+    patch.usingCreditsOverride != null;
+
+  state.manual[providerId] = {
     ...prev,
+    ...(patch.fiveHourUsedPercent != null && { fiveHourResetsAt: null }),
+    ...(patch.weeklyUsedPercent != null && { weeklyResetsAt: null }),
     ...patch,
-    subQuotas: patch.subQuotas
-      ? {
-          ...(prev.subQuotas ?? {}),
-          ...Object.fromEntries(
-            Object.entries(patch.subQuotas).map(([k, v]) => [k, { ...(prev.subQuotas?.[k] ?? {}), ...v }]),
-          ),
-        }
-      : prev.subQuotas,
-    updatedAt: new Date().toISOString(),
+    subQuotas,
+    updatedAt: hasQuotaReading ? new Date().toISOString() : prev.updatedAt,
   };
-  state.manual[providerId] = next;
   saveState(state);
-  return next;
 }

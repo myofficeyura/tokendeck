@@ -10,34 +10,15 @@ interface QuotaBarProps {
   nowMs: number;
   usingCredits?: boolean;
   creditsBalanceUsd?: number | null;
-  privacyShield?: boolean;
+  privacyShield: boolean;
   compact?: boolean;
 }
 
-const COLOR_MAP: Record<
-  PaceColor,
-  { fill: string; marker: string; text: string }
-> = {
-  healthy: {
-    fill: 'bg-[#34D399]',
-    marker: 'bg-[#34D399] ring-1 ring-[#09090B]',
-    text: 'text-[#6EE7B7]',
-  },
-  warning: {
-    fill: 'bg-[#FBBF24]',
-    marker: 'bg-[#FBBF24] ring-1 ring-[#09090B]',
-    text: 'text-[#FDE68A]',
-  },
-  danger: {
-    fill: 'bg-[#F87171]',
-    marker: 'bg-[#F87171] ring-1 ring-[#09090B]',
-    text: 'text-[#FCA5A5]',
-  },
-  neutral: {
-    fill: 'bg-zinc-700',
-    marker: 'bg-zinc-400 ring-1 ring-[#09090B]',
-    text: 'text-zinc-400',
-  },
+const COLOR_MAP: Record<PaceColor, { fill: string; marker: string; text: string }> = {
+  healthy: { fill: 'bg-[#34D399]', marker: 'bg-[#34D399]', text: 'text-[#6EE7B7]' },
+  warning: { fill: 'bg-[#FBBF24]', marker: 'bg-[#FBBF24]', text: 'text-[#FDE68A]' },
+  danger: { fill: 'bg-[#F87171]', marker: 'bg-[#F87171]', text: 'text-[#FCA5A5]' },
+  neutral: { fill: 'bg-zinc-700', marker: 'bg-zinc-400', text: 'text-zinc-400' },
 };
 
 const ONE_HOUR_MS = 60 * 60_000;
@@ -58,16 +39,12 @@ function LiveCountdown({
   const [tickMs, setTickMs] = useState(parentNowMs);
 
   useEffect(() => {
-    setTickMs(parentNowMs);
+    setTickMs(Date.now());
     if (!resetsAt) return;
-    const targetMs = Date.parse(resetsAt);
-    if (!Number.isFinite(targetMs)) return;
-    const remaining = targetMs - Date.now();
+    const remaining = Date.parse(resetsAt) - Date.now();
     if (remaining <= 0 || remaining > ONE_HOUR_MS) return;
 
-    const timer = setInterval(() => {
-      setTickMs(Date.now());
-    }, 1000);
+    const timer = setInterval(() => setTickMs(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [resetsAt, parentNowMs]);
 
@@ -109,7 +86,7 @@ export const QuotaBar = memo(function QuotaBar({
   nowMs,
   usingCredits = false,
   creditsBalanceUsd = null,
-  privacyShield = false,
+  privacyShield,
   compact = false,
 }: QuotaBarProps) {
   const pacing = computeBarPacing({
@@ -179,7 +156,7 @@ export const QuotaBar = memo(function QuotaBar({
         {pacing.elapsedPercent !== null ? (
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute -top-[2.5px] -bottom-[2.5px] w-[2.5px] -translate-x-1/2 rounded-full transition-[left] duration-300 xl:-top-[3px] xl:-bottom-[3px] xl:w-[3px] ${colors.marker}`}
+            className={`pointer-events-none absolute -top-[2.5px] -bottom-[2.5px] w-[2.5px] -translate-x-1/2 rounded-full ring-1 ring-[#09090B] transition-[left] duration-300 xl:-top-[3px] xl:-bottom-[3px] xl:w-[3px] ${colors.marker}`}
             style={{ left: `${Math.min(99, Math.max(1, pacing.elapsedPercent))}%` }}
           />
         ) : usedPercent === 0 ? (

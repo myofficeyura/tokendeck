@@ -1,37 +1,36 @@
 import { memo } from 'react';
 import { ChevronRight, Plug } from 'lucide-react';
-import type { ProviderView } from '../../shared/types.js';
+import type { DashboardResponse, ProviderId, ProviderView } from '../../shared/types.js';
 import {
   formatShortEndDate,
   formatTokens,
   formatTokensCompact,
-  statusColorClasses,
+  STATUS_COLORS,
 } from '../lib/format.js';
 import { QuotaBar } from './QuotaBar.tsx';
 
 interface ProviderCardProps {
   provider: ProviderView;
+  mode: DashboardResponse['mode'];
   privacyShield: boolean;
-  isDemo: boolean;
   nowMs: number;
-  installingHook?: boolean;
-  onOpen: (provider: ProviderView) => void;
-  onInstallClaudeHook?: () => void;
+  installingHook: boolean;
+  onOpen: (id: ProviderId) => void;
+  onInstallClaudeHook: () => void;
 }
 
 export const ProviderCard = memo(function ProviderCard({
   provider,
+  mode,
   privacyShield,
-  isDemo,
   nowMs,
   installingHook,
   onOpen,
   onInstallClaudeHook,
 }: ProviderCardProps) {
-  const colors = statusColorClasses(provider.status);
-  const hasSubQuotas = Array.isArray(provider.subQuotas) && provider.subQuotas.length > 0;
+  const colors = STATUS_COLORS[provider.status];
   const isClaudeAwaitingHook =
-    !isDemo && provider.id === 'anthropic' && provider.fiveHour.usedPercent === null;
+    mode === 'live' && provider.id === 'anthropic' && provider.fiveHour.usedPercent === null;
   const showGreenSync = provider.syncMode === 'auto_synced';
 
   const fullBadge = `${formatTokens(provider.tokensLifetime.total)} tok · ${provider.sessionCountLifetime} sess`;
@@ -41,16 +40,17 @@ export const ProviderCard = memo(function ProviderCard({
     <div
       role="button"
       tabIndex={0}
-      onClick={() => onOpen(provider)}
+      onClick={() => onOpen(provider.id)}
       onKeyDown={(e) => {
+        // Enter on the Enable Live Sync button inside the card belongs to that button
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onOpen(provider);
+          onOpen(provider.id);
         }
       }}
       className={`desk-card group flex h-full min-h-0 min-w-0 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border bg-[#111114] p-3 transition-colors duration-150 hover:border-white/18 hover:bg-[#141418] focus:outline-none focus:ring-1 focus:ring-zinc-600 sm:p-3.5 lg:p-5 xl:p-6 ${colors.border}`}
     >
-      {/* Header Row */}
       <div className="flex shrink-0 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span
@@ -84,12 +84,10 @@ export const ProviderCard = memo(function ProviderCard({
         </div>
       </div>
 
-      {/* Middle Body: Symmetrical 4-Bar-Left vs 4-Bar-Right */}
       <div className="mt-2 flex min-h-0 flex-1 flex-col justify-center sm:mt-2.5 lg:mt-4 [@media(max-height:520px)]:mt-1.5">
-        {hasSubQuotas ? (
-          /* Antigravity (Full Right Half): 2 equal stacked panels mirroring Left-Top Claude & Left-Bottom Codex */
+        {provider.subQuotas ? (
           <div className="grid h-full min-h-0 grid-cols-2 gap-2 sm:grid-cols-1 sm:gap-2.5 lg:gap-3.5 [@media(max-height:520px)]:gap-1.5">
-            {provider.subQuotas!.map((sub) => (
+            {provider.subQuotas.map((sub) => (
               <div
                 key={sub.id}
                 className="desk-panel flex min-h-0 flex-1 flex-col justify-center gap-2 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:gap-2.5 sm:p-3 lg:gap-4 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:p-2"
@@ -108,8 +106,8 @@ export const ProviderCard = memo(function ProviderCard({
                 />
                 <QuotaBar
                   label="Weekly"
-                  usedPercent={typeof sub.weeklyUsedPercent === 'number' ? sub.weeklyUsedPercent : null}
-                  resetsAt={sub.weeklyResetsAt ?? null}
+                  usedPercent={sub.weeklyUsedPercent}
+                  resetsAt={sub.weeklyResetsAt}
                   windowMinutes={10080}
                   nowMs={nowMs}
                   privacyShield={privacyShield}
@@ -127,7 +125,7 @@ export const ProviderCard = memo(function ProviderCard({
               <p className="mt-1 text-xs leading-relaxed text-zinc-500">
                 {provider.hookStatus?.installed
                   ? 'Exact 5h & weekly bars update on your next Claude Code prompt.'
-                  : 'Uses Claude Code’s official statusLine hook — zero cookies.'}
+                  : 'Uses Claude Code’s official statusLine hook, no cookies.'}
               </p>
             </div>
             {!provider.hookStatus?.installed && (
@@ -136,7 +134,7 @@ export const ProviderCard = memo(function ProviderCard({
                 disabled={installingHook}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onInstallClaudeHook?.();
+                  onInstallClaudeHook();
                 }}
                 className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-60"
               >
@@ -146,13 +144,12 @@ export const ProviderCard = memo(function ProviderCard({
             )}
           </div>
         ) : (
-          /* Claude Code (Left-Top) & Codex (Left-Bottom): Single crisp panel holding 5h + Weekly */
           <div className="desk-panel flex h-full min-h-0 flex-1 flex-col justify-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:gap-3 sm:p-3 lg:gap-4 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1.5 [@media(max-height:520px)]:p-2">
             <QuotaBar
               label="5-hour"
               usedPercent={provider.fiveHour.usedPercent}
               resetsAt={provider.fiveHour.resetsAt}
-              windowMinutes={provider.fiveHour.windowMinutes || 300}
+              windowMinutes={provider.fiveHour.windowMinutes}
               nowMs={nowMs}
               usingCredits={provider.credits.usingCredits}
               creditsBalanceUsd={provider.credits.balanceUsd}
@@ -162,7 +159,7 @@ export const ProviderCard = memo(function ProviderCard({
               label="Weekly"
               usedPercent={provider.weekly.usedPercent}
               resetsAt={provider.weekly.resetsAt}
-              windowMinutes={provider.weekly.windowMinutes || 10080}
+              windowMinutes={provider.weekly.windowMinutes}
               nowMs={nowMs}
               privacyShield={privacyShield}
             />
@@ -170,7 +167,6 @@ export const ProviderCard = memo(function ProviderCard({
         )}
       </div>
 
-      {/* Footer: Pool Tag + Compact/Full Lifetime Tokens & Sessions */}
       <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-white/6 pt-1.5 sm:mt-2.5 sm:pt-2 lg:mt-3.5 [@media(max-height:520px)]:mt-1 [@media(max-height:520px)]:pt-1">
         <span className="truncate text-[10px] text-zinc-600 sm:text-[10.5px] xl:text-[11.5px]">
           {provider.poolTag}
