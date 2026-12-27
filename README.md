@@ -75,7 +75,7 @@ The `claude` and `agy` CLIs must be installed and signed in with the same accoun
 - **Phone-Settings Drill-Down** — Tap any agent to slide into **Sync & Credits** (live sync, Smart Paste, plan & balance) and **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions).
 - **1:1 Share Card** — Exports crisp `1080×1080` square PNG cards featuring **total lifetime tokens & sessions** across every agent alongside exact `% left`.
 - **Date-Aware 2x Promo Tracking** — Shows Claude's Holiday 2x Promo through Jan 3, 2027 4:00 PM PT and reverts automatically after expiry.
-- **Privacy Shield, Demo Mode & Alerts** — Toggle Privacy Shield (blur balances & paths) and Demo Mode cleanly inside Settings, and get notified before credit overflow or on resets.
+- **Privacy Shield, Demo Mode & Alerts** — Toggle Privacy Shield (blur balances & paths) and Demo Mode cleanly inside Settings, and get notified before credit overflow, on resets, and when a needle enters the red: *At 1.7× speed the 5-hour limit runs out in ~25m*. Turn it on in **Settings → Alerts** and keep the page open.
 - **100% Local & Private** — Strictly bound to `127.0.0.1`. Zero logins, zero cookies, zero cloud telemetry.
 
 ---

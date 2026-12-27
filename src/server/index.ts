@@ -15,7 +15,7 @@ import { PhoneBridgeManager } from './phoneBridge.js';
 import { getDashboard, getLocalPathsInfo, rescan, setDashboardChangeListener } from './services/dashboard.js';
 import { updateProviderManual, updateSettings } from './store.js';
 
-const APP_VERSION = '2.10.0';
+const APP_VERSION = '2.11.0';
 const REMOTE_PKG_URL = 'https://raw.githubusercontent.com/myofficeyura/tokendeck/main/package.json';
 const VALID_PROVIDERS = new Set<ProviderId>(['anthropic', 'openai', 'antigravity']);
 

@@ -1,4 +1,4 @@
-import type { PaceColor } from '../../shared/pacing.js';
+import { FAST_SPEED, type PaceColor } from '../../shared/pacing.js';
 
 export type MeterStyle = 'gauge' | 'bars';
 
@@ -84,7 +84,7 @@ export function GaugeMeter({ usedPercent, timePercent, speed, paceColor, classNa
           y1={-73}
           y2={tick % 1 === 0 ? -61 : -66}
           strokeWidth={tick % 1 === 0 ? 3.5 : 2.5}
-          className={tick >= 1.5 ? 'stroke-[#F87171]' : 'stroke-zinc-500'}
+          className={tick >= FAST_SPEED ? 'stroke-[#F87171]' : 'stroke-zinc-500'}
           style={{ transform: turnTo(speedToPercent(tick)) }}
         />
       ))}

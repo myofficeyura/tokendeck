@@ -14,6 +14,7 @@ import {
   saveSettings,
 } from './lib/api.js';
 import { playQuotaChime } from './lib/sound.js';
+import { takeSpeedWarnings } from './lib/speedWarnings.js';
 import { Header } from './components/Header.tsx';
 import { ProviderCard } from './components/ProviderCard.tsx';
 import type { MeterStyle } from './components/Meters.tsx';
@@ -61,6 +62,17 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
+/** Returns false where the browser has none (phones) or does not allow them. */
+function showNotification(title: string, body: string): boolean {
+  try {
+    if (Notification.permission !== 'granted') return false;
+    new Notification(title, { body });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function updateTabIndicator(providers: DashboardResponse['providers']): void {
   const usingCredits = providers.some((p) => p.credits.usingCredits);
   const used = providers.flatMap((p) => p.fiveHour.usedPercent ?? []);
@@ -104,6 +116,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const prevStatusRef = useRef<Partial<Record<ProviderId, HealthStatus>>>({});
+  const speedWarnedRef = useRef<Set<string> | null>(null);
   const toastIdRef = useRef(1);
   const requestIdRef = useRef(0);
   const shownRequestIdRef = useRef(0);
@@ -116,9 +129,10 @@ export default function App() {
     (title: string, body: string, tone: ToastMessage['tone'] = 'info') => {
       const id = toastIdRef.current++;
       setToasts((prev) => [...prev.slice(-2), { id, title, body, tone }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4000);
+      setTimeout(
+        () => setToasts((prev) => prev.filter((t) => t.id !== id)),
+        tone === 'warning' ? 10_000 : 4000,
+      );
     },
     [],
   );
@@ -264,18 +278,19 @@ export default function App() {
     prevStatusRef.current = Object.fromEntries(
       data.providers.map((p) => [p.id, p.status === 'unknown' ? (prev[p.id] ?? p.status) : p.status]),
     );
+    // What was already too fast when the page opened is on screen, no need to warn about it
+    const isFirst = speedWarnedRef.current === null;
+    const speedWarnings = takeSpeedWarnings(data.providers, (speedWarnedRef.current ??= new Set()), Date.now());
     if (!data.settings.alertsEnabled) return;
 
     const notify = (title: string, body: string, tone: 'warning' | 'healthy') => {
       pushToast(title, body, tone);
       if (data.settings.soundEnabled) playQuotaChime(tone === 'healthy' ? 'reset' : 'warning');
-      if (document.visibilityState !== 'hidden') return;
-      try {
-        if (Notification.permission === 'granted') new Notification(title, { body });
-      } catch {
-        // Phones have no page-level notifications
-      }
+      // Also while the page is open on another monitor: the toast alone is easy to miss there
+      if (!document.hasFocus()) showNotification(title, body);
     };
+
+    if (!isFirst) for (const { title, body } of speedWarnings) notify(title, body, 'warning');
 
     for (const p of data.providers) {
       const old = prev[p.id];
@@ -464,7 +479,9 @@ export default function App() {
           onToggleOledDim={() => setOledDim((on) => !on)}
           onSaveSettings={handleSaveSettings}
           onTestAlert={() =>
-            pushToast('tokendeck test alert', 'Low quota and reset notifications work.', 'healthy')
+            showNotification('tokendeck test alert', 'This is how alerts look.')
+              ? pushToast('Test alert sent', 'It should show up as a system notification.', 'healthy')
+              : pushToast('Alerts show only on this page', 'The browser does not allow notifications for it.', 'warning')
           }
         />
       )}

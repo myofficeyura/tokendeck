@@ -116,9 +116,9 @@ function downloadFile(filename: string, content: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 500);
 }
 
-function askNotificationPermission() {
+async function askNotificationPermission() {
   if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-    void Notification.requestPermission();
+    await Notification.requestPermission();
   }
 }
 
@@ -370,13 +370,16 @@ export function SettingsDrawer({
             <div className="view-slide-in space-y-3">
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
                 <label className="flex items-center justify-between px-4 py-3.5">
-                  <span className="text-sm text-zinc-100">Browser Notifications</span>
+                  <div>
+                    <p className="text-sm text-zinc-100">Browser Notifications</p>
+                    <p className="text-xs text-zinc-500">When a limit is low, running out too fast, or reset</p>
+                  </div>
                   <input
                     type="checkbox"
                     checked={alertsEnabled}
                     onChange={(e) => {
                       setAlertsEnabled(e.target.checked);
-                      if (e.target.checked) askNotificationPermission();
+                      if (e.target.checked) void askNotificationPermission();
                     }}
                     className="h-4 w-4 accent-[#34D399]"
                   />
@@ -408,8 +411,8 @@ export function SettingsDrawer({
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    askNotificationPermission();
+                  onClick={async () => {
+                    await askNotificationPermission();
                     if (soundEnabled) playQuotaChime('reset');
                     onTestAlert();
                   }}

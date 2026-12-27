@@ -161,7 +161,7 @@ export const QuotaBar = memo(function QuotaBar({
           pacing.paceColor === 'danger' ? 'text-[#F87171]' : 'text-[#FBBF24]'
         } ${hideOnPhones}`}
       >
-        {formatEtaMinutes(pacing.etaMinutesToFull)}
+        {formatEtaMinutes(pacing.etaMinutesToFull)} to 100%
       </span>
     ) : pacing.underpaceWarning ? (
       <span

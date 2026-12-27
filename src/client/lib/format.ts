@@ -34,9 +34,9 @@ export function formatEtaMinutes(minutes: number): string {
   const d = Math.floor(total / 1440);
   const h = Math.floor((total % 1440) / 60);
   const m = total % 60;
-  if (d > 0) return `~${d}d${h > 0 ? ` ${h}h` : ''} to 100%`;
-  if (h > 0) return `~${h}h${m > 0 ? ` ${m}m` : ''} to 100%`;
-  return `~${m}m to 100%`;
+  if (d > 0) return `~${d}d${h > 0 ? ` ${h}h` : ''}`;
+  if (h > 0) return `~${h}h${m > 0 ? ` ${m}m` : ''}`;
+  return `~${m}m`;
 }
 
 export function formatRelativeTime(iso: string, nowMs: number): string {

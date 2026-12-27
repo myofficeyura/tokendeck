@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { computeBarPacing } from '../src/shared/pacing.js';
 import { parseSmartPaste } from '../src/shared/smartPaste.js';
-import type { LocalAdapterScanResult, ProviderManualState } from '../src/shared/types.js';
+import type { AppSettings, LocalAdapterScanResult, ProviderManualState } from '../src/shared/types.js';
 import { furthestWindow } from '../src/server/adapters/claude.js';
 import { mergeProvider } from '../src/server/services/dashboard.js';
 import { addReading, measureSpeed } from '../src/server/services/speed.js';
+import { buildDemoDashboard } from '../src/server/demo.js';
+import { takeSpeedWarnings } from '../src/client/lib/speedWarnings.js';
 
 const now = new Date(2026, 11, 26, 12, 0).getTime(); // a Saturday, local time
 const inHours = (h: number) => new Date(now + h * 3_600_000).toISOString();
@@ -138,4 +140,31 @@ test('speed is how fast the limit went lately: 1 uses exactly 100% in one window
 
   // Readings of an earlier window do not count
   assert.deepEqual(addReading([[now - 1, 80], [now + 1, 90]], [now + 2, 3], now), [[now + 2, 3]]);
+});
+
+test('a limit running out too fast is warned about once, until it is back at the normal speed', () => {
+  const { providers } = buildDemoDashboard({} as AppSettings);
+  const nowMs = Date.now() + 1000; // Off the exact minute, so the countdowns do not depend on the millisecond
+  const gemini = providers[2].subQuotas![0]; // 86% used, 72 minutes to the reset
+  const warned = new Set<string>();
+  const titlesAt = (speed: number | null) => {
+    gemini.speed = speed;
+    return takeSpeedWarnings(providers, warned, nowMs).map((w) => w.title);
+  };
+
+  gemini.speed = 1.7;
+  assert.deepEqual(takeSpeedWarnings(providers, warned, nowMs), [
+    // Its 5-hour limit is already used up, so only the weekly one counts
+    { title: 'Claude Code is going too fast', body: 'At 1.6× speed the weekly limit runs out in ~23h 6m. Resets in 2d 23h.' },
+    { title: 'Antigravity is going too fast', body: 'At 1.7× speed the Gemini Models 5-hour limit runs out in ~25m. Resets in 1h 11m.' },
+  ]);
+  for (const speed of [1.8, 1.4, 1.6, null, 1.6]) assert.deepEqual(titlesAt(speed), []);
+  assert.deepEqual(titlesAt(0.9), []);
+  assert.deepEqual(titlesAt(1.4), []); // Fast, but the needle is not in the red yet
+  assert.deepEqual(titlesAt(1.5), ['Antigravity is going too fast']);
+
+  // Fast right before the reset: the limit lasts until then
+  titlesAt(0);
+  gemini.resetsAt = new Date(nowMs + 5 * 60_000).toISOString();
+  assert.deepEqual(titlesAt(1.9), []);
 });

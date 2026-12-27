@@ -13,6 +13,9 @@ export interface BarPacingState {
   etaMinutesToFull: number | null;
 }
 
+/** From this speed on the needle is in the red */
+export const FAST_SPEED = 1.5;
+
 /** Limits count as live only while recent */
 export const LIVE_FOR_MS = 10 * 60_000;
 
