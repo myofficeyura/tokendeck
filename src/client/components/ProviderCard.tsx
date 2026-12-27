@@ -8,10 +8,12 @@ import {
   getSyncStatus,
   STATUS_COLORS,
 } from '../lib/format.js';
+import type { MeterStyle } from './Meters.tsx';
 import { QuotaBar } from './QuotaBar.tsx';
 
 interface ProviderCardProps {
   provider: ProviderView;
+  meterStyle: MeterStyle;
   mode: DashboardResponse['mode'];
   privacyShield: boolean;
   nowMs: number;
@@ -22,6 +24,7 @@ interface ProviderCardProps {
 
 export const ProviderCard = memo(function ProviderCard({
   provider,
+  meterStyle,
   mode,
   privacyShield,
   nowMs,
@@ -30,6 +33,9 @@ export const ProviderCard = memo(function ProviderCard({
   onInstallClaudeHook,
 }: ProviderCardProps) {
   const colors = STATUS_COLORS[provider.status];
+  const isGauge = meterStyle === 'gauge';
+  // The credits balance takes a second line on phones; both dials use it so they stay the same size
+  const compactDials = isGauge && !provider.credits.usingCredits;
   const isClaudeUnread = mode === 'live' && provider.id === 'anthropic' && provider.limitsUpdatedAt === null;
   const { label: syncLabel, isLive: showGreenSync } = getSyncStatus(provider, nowMs);
 
@@ -90,29 +96,39 @@ export const ProviderCard = memo(function ProviderCard({
             {provider.subQuotas.map((sub) => (
               <div
                 key={sub.id}
-                className="desk-panel flex min-h-0 flex-1 flex-col justify-center gap-2 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:gap-2.5 sm:p-3 lg:gap-4 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:p-2"
+                className="desk-panel flex min-h-0 flex-1 flex-col justify-center gap-2 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:p-3 lg:gap-3 lg:p-4 xl:p-5 [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:p-2"
               >
                 <p className="truncate text-[11px] font-semibold tracking-tight text-zinc-200 sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[10.5px]">
                   {sub.label}
                 </p>
-                <QuotaBar
-                  label="5-hour"
-                  usedPercent={sub.usedPercent}
-                  resetsAt={sub.resetsAt}
-                  windowMinutes={300}
-                  nowMs={nowMs}
-                  privacyShield={privacyShield}
-                  compact
-                />
-                <QuotaBar
-                  label="Weekly"
-                  usedPercent={sub.weeklyUsedPercent}
-                  resetsAt={sub.weeklyResetsAt}
-                  windowMinutes={10080}
-                  nowMs={nowMs}
-                  privacyShield={privacyShield}
-                  compact
-                />
+                <div
+                  className={`flex min-h-0 flex-1 flex-col ${
+                    isGauge
+                      ? 'gap-1.5 sm:flex-row sm:gap-3'
+                      : 'gap-2 sm:gap-2.5 lg:gap-4 xl:gap-5 [@media(max-height:520px)]:gap-1'
+                  }`}
+                >
+                  <QuotaBar
+                    meterStyle={meterStyle}
+                    label="5-hour"
+                    usedPercent={sub.usedPercent}
+                    resetsAt={sub.resetsAt}
+                    windowMinutes={300}
+                    nowMs={nowMs}
+                    privacyShield={privacyShield}
+                    compact
+                  />
+                  <QuotaBar
+                    meterStyle={meterStyle}
+                    label="Weekly"
+                    usedPercent={sub.weeklyUsedPercent}
+                    resetsAt={sub.weeklyResetsAt}
+                    windowMinutes={10080}
+                    nowMs={nowMs}
+                    privacyShield={privacyShield}
+                    compact
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -142,8 +158,13 @@ export const ProviderCard = memo(function ProviderCard({
             )}
           </div>
         ) : (
-          <div className="desk-panel flex h-full min-h-0 flex-1 flex-col justify-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:gap-3 sm:p-3 lg:gap-4 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1.5 [@media(max-height:520px)]:p-2">
+          <div
+            className={`desk-panel flex h-full min-h-0 flex-1 justify-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-2.5 sm:gap-3 sm:p-3 lg:gap-4 lg:p-4 xl:gap-5 xl:p-5 [@media(max-height:520px)]:gap-1.5 [@media(max-height:520px)]:p-2 ${
+              isGauge ? '' : 'flex-col'
+            }`}
+          >
             <QuotaBar
+              meterStyle={meterStyle}
               label="5-hour"
               usedPercent={provider.fiveHour.usedPercent}
               resetsAt={provider.fiveHour.resetsAt}
@@ -152,21 +173,25 @@ export const ProviderCard = memo(function ProviderCard({
               usingCredits={provider.credits.usingCredits}
               creditsBalanceUsd={provider.credits.balanceUsd}
               privacyShield={privacyShield}
+              compact={compactDials}
             />
             <QuotaBar
+              meterStyle={meterStyle}
               label="Weekly"
               usedPercent={provider.weekly.usedPercent}
               resetsAt={provider.weekly.resetsAt}
               windowMinutes={provider.weekly.windowMinutes}
               nowMs={nowMs}
               privacyShield={privacyShield}
+              compact={compactDials}
             />
           </div>
         )}
       </div>
 
-      <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-white/6 pt-1.5 sm:mt-2.5 sm:pt-2 lg:mt-3.5 [@media(max-height:520px)]:mt-1 [@media(max-height:520px)]:pt-1">
-        <span className="truncate text-[10px] text-zinc-600 sm:text-[10.5px] xl:text-[11.5px]">
+      {/* Small screens give this row to the meters; the detail page shows the same totals */}
+      <div className="mt-2.5 hidden shrink-0 items-center justify-between gap-2 border-t border-white/6 pt-2 sm:flex lg:mt-3.5 [@media(max-height:700px)]:hidden">
+        <span className="truncate text-[10.5px] text-zinc-600 xl:text-[11.5px]">
           {provider.poolTag}
         </span>
         <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] text-zinc-400 tabular-nums lg:text-[11px] xl:text-[12px]">

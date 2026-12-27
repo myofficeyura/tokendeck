@@ -10,6 +10,7 @@ import {
   FolderCheck,
   FolderX,
   Moon,
+  Palette,
   RefreshCw,
   Sparkles,
   Volume2,
@@ -24,20 +25,36 @@ import type {
 import { checkForUpdate, fetchLocalPaths } from '../lib/api.js';
 import { playQuotaChime } from '../lib/sound.js';
 import { useDialogFocus } from '../lib/useDialogFocus.js';
+import { BarMeter, GaugeMeter, type MeterStyle } from './Meters.tsx';
 
 const PAGE_TITLES = {
   menu: 'Settings',
+  appearance: 'Appearance',
   alerts: 'Alerts',
   paths: 'Local Paths',
   data: 'Data & Updates',
 };
 
+const MENU_ROWS = [
+  { page: 'appearance', icon: Palette, hint: 'Bars or gauges, OLED dim' },
+  { page: 'alerts', icon: Bell, hint: 'Notifications & sound chime' },
+  { page: 'paths', icon: FolderCheck, hint: 'Inspect or override folders' },
+  { page: 'data', icon: Database, hint: 'Backup CSV/JSON & check version' },
+] as const;
+
+const METER_STYLES = [
+  { id: 'bars', name: 'Bold bars', Meter: BarMeter, size: 'h-8 w-full' },
+  { id: 'gauge', name: 'Gauge', Meter: GaugeMeter, size: 'h-20 w-full' },
+] as const;
+
 interface SettingsDrawerProps {
   data: DashboardResponse;
+  meterStyle: MeterStyle;
   oledDim: boolean;
   onClose: () => void;
   onToggleDemo: () => void;
   onTogglePrivacy: () => void;
+  onMeterStyleChange: (style: MeterStyle) => void;
   onToggleOledDim: () => void;
   /** Resolves to whether the save worked */
   onSaveSettings: (patch: Partial<AppSettings>) => Promise<boolean>;
@@ -83,10 +100,12 @@ function askNotificationPermission() {
 
 export function SettingsDrawer({
   data,
+  meterStyle,
   oledDim,
   onClose,
   onToggleDemo,
   onTogglePrivacy,
+  onMeterStyleChange,
   onToggleOledDim,
   onSaveSettings,
   onTestAlert,
@@ -107,6 +126,15 @@ export function SettingsDrawer({
   useEffect(() => {
     fetchLocalPaths().then(setPathsInfo, () => {});
   }, []);
+
+  // Everything outside these fields applies at once and needs no Save
+  const hasChanges =
+    alertsEnabled !== settings.alertsEnabled ||
+    soundEnabled !== settings.soundEnabled ||
+    threshold !== String(settings.warningThresholdPercent) ||
+    pathsInfo.some(
+      ({ providerId: id }) => (customPaths[id] ?? '') !== (settings.customPaths[id] ?? ''),
+    );
 
   const handleSave = async () => {
     setSaving(true);
@@ -222,21 +250,6 @@ export function SettingsDrawer({
 
                 <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                   <div className="flex items-center gap-3">
-                    <Moon className={`h-4 w-4 ${oledDim ? 'text-[#34D399]' : 'text-zinc-300'}`} />
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">OLED Dim Mode</p>
-                      <p className="text-xs text-zinc-500">Pure black for overnight desk phones</p>
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={oledDim}
-                    onChange={onToggleOledDim}
-                    label="Toggle OLED Dim Mode"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                  <div className="flex items-center gap-3">
                     <Sparkles
                       className={`h-4 w-4 ${mode === 'demo' ? 'text-[#34D399]' : 'text-zinc-300'}`}
                     />
@@ -254,50 +267,77 @@ export function SettingsDrawer({
               </div>
 
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
-                <button
-                  type="button"
-                  onClick={() => setPage('alerts')}
-                  className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
-                >
-                  <div className="flex items-center gap-3">
-                    <Bell className="h-4 w-4 text-zinc-300" />
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">Alerts</p>
-                      <p className="text-xs text-zinc-500">Notifications &amp; sound chime</p>
+                {MENU_ROWS.map(({ page: target, icon: Icon, hint }) => (
+                  <button
+                    key={target}
+                    type="button"
+                    onClick={() => setPage(target)}
+                    className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Icon className="h-4 w-4 text-zinc-300" />
+                      <div>
+                        <p className="text-sm font-medium text-zinc-100">{PAGE_TITLES[target]}</p>
+                        <p className="text-xs text-zinc-500">{hint}</p>
+                      </div>
                     </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-zinc-600" />
-                </button>
+                    <ChevronRight className="h-4 w-4 text-zinc-600" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
-                <button
-                  type="button"
-                  onClick={() => setPage('paths')}
-                  className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
-                >
-                  <div className="flex items-center gap-3">
-                    <FolderCheck className="h-4 w-4 text-zinc-300" />
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">Local Paths</p>
-                      <p className="text-xs text-zinc-500">Inspect or override folders</p>
-                    </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-zinc-600" />
-                </button>
+          {page === 'appearance' && (
+            <div className="view-slide-in space-y-3.5">
+              <fieldset className="rounded-2xl border border-white/10 bg-[#111114] p-4">
+                <legend className="sr-only">Usage display</legend>
+                <p className="text-sm font-medium text-zinc-100" aria-hidden="true">
+                  Usage display
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                  {METER_STYLES.map(({ id, name, Meter, size }) => (
+                    <label
+                      key={id}
+                      className="flex cursor-pointer flex-col rounded-xl border border-white/10 bg-[#0B0B0E] p-3 hover:border-white/25 has-checked:border-[#34D399] has-focus-visible:ring-2 has-focus-visible:ring-zinc-300"
+                    >
+                      <span className="flex h-20 items-center" aria-hidden="true">
+                        <Meter usedPercent={40} timePercent={65} paceColor="healthy" className={size} />
+                      </span>
+                      <span className="mt-2.5 flex items-center gap-2 text-xs font-medium text-zinc-100">
+                        <input
+                          type="radio"
+                          name="meter-style"
+                          checked={meterStyle === id}
+                          onChange={() => onMeterStyleChange(id)}
+                          className="h-3.5 w-3.5 accent-[#34D399] outline-none"
+                        />
+                        {name}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs leading-relaxed text-zinc-500">
+                  The color is what you have used. The white mark is how much of the time has passed.
+                  Color past the mark means you are using it faster than the time runs.
+                </p>
+              </fieldset>
 
-                <button
-                  type="button"
-                  onClick={() => setPage('data')}
-                  className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
-                >
+              <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114]">
+                <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                   <div className="flex items-center gap-3">
-                    <Database className="h-4 w-4 text-zinc-300" />
+                    <Moon className={`h-4 w-4 ${oledDim ? 'text-[#34D399]' : 'text-zinc-300'}`} />
                     <div>
-                      <p className="text-sm font-medium text-zinc-100">Data &amp; Updates</p>
-                      <p className="text-xs text-zinc-500">Backup CSV/JSON &amp; check version</p>
+                      <p className="text-sm font-medium text-zinc-100">OLED Dim Mode</p>
+                      <p className="text-xs text-zinc-500">Pure black for overnight desk phones</p>
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-zinc-600" />
-                </button>
+                  <ToggleSwitch
+                    checked={oledDim}
+                    onChange={onToggleOledDim}
+                    label="Toggle OLED Dim Mode"
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -461,14 +501,16 @@ export function SettingsDrawer({
           >
             Close
           </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="rounded-lg bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
-          >
-            {saving ? 'Saving…' : 'Save'}
-          </button>
+          {hasChanges && (
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="rounded-lg bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+          )}
         </div>
       </div>
     </div>

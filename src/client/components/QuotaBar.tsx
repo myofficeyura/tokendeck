@@ -1,8 +1,10 @@
 import { memo, useEffect, useState } from 'react';
-import { computeBarPacing, type PaceColor } from '../../shared/pacing.js';
+import { computeBarPacing } from '../../shared/pacing.js';
 import { formatCountdown, formatCurrency, formatEtaMinutes } from '../lib/format.js';
+import { BarMeter, GaugeMeter, type MeterStyle } from './Meters.tsx';
 
 interface QuotaBarProps {
+  meterStyle: MeterStyle;
   label: string;
   usedPercent: number | null;
   resetsAt: string | null;
@@ -13,13 +15,6 @@ interface QuotaBarProps {
   privacyShield: boolean;
   compact?: boolean;
 }
-
-const COLOR_MAP: Record<PaceColor, { fill: string; marker: string; text: string }> = {
-  healthy: { fill: 'bg-[#34D399]', marker: 'bg-[#34D399]', text: 'text-[#6EE7B7]' },
-  warning: { fill: 'bg-[#FBBF24]', marker: 'bg-[#FBBF24]', text: 'text-[#FDE68A]' },
-  danger: { fill: 'bg-[#F87171]', marker: 'bg-[#F87171]', text: 'text-[#FCA5A5]' },
-  neutral: { fill: 'bg-zinc-700', marker: 'bg-zinc-400', text: 'text-zinc-400' },
-};
 
 const ONE_HOUR_MS = 60 * 60_000;
 
@@ -49,9 +44,11 @@ function LiveCountdown({
   }, [resetsAt, parentNowMs]);
 
   if (resetsAt) {
+    const [verb, time] = formatCountdown(resetsAt, tickMs).split(' in ');
     return (
       <span className={className} title={title}>
-        {formatCountdown(resetsAt, tickMs)}
+        {verb}
+        {time && <span className="max-[399px]:hidden"> in</span>} {time}
       </span>
     );
   }
@@ -87,6 +84,7 @@ function LiveCountdown({
 }
 
 export const QuotaBar = memo(function QuotaBar({
+  meterStyle,
   label,
   usedPercent,
   resetsAt,
@@ -105,108 +103,124 @@ export const QuotaBar = memo(function QuotaBar({
     nowMs,
   });
 
-  const colors = COLOR_MAP[pacing.paceColor];
-  const clampedUsed = usedPercent === null ? 0 : Math.min(100, Math.max(0, usedPercent));
-  const leftPct = usedPercent === null ? null : Math.max(0, 100 - clampedUsed);
+  const clampedUsed = usedPercent === null ? null : Math.min(100, Math.max(0, usedPercent));
+  const meter = {
+    usedPercent: clampedUsed,
+    // An unused window has not started: its clock is parked at 0
+    timePercent: pacing.elapsedPercent ?? (clampedUsed === 0 ? 0 : null),
+    paceColor: pacing.paceColor,
+  };
+  const meterTitle =
+    usedPercent === null
+      ? 'Waiting for data'
+      : pacing.elapsedPercent !== null
+        ? `Used: ${usedPercent}% · Time passed: ${Math.round(pacing.elapsedPercent)}% (white mark)`
+        : `Used: ${usedPercent}%`;
+
+  const labelText = (
+    <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-zinc-300 sm:text-[13px] lg:text-[14px] xl:text-[15px] [@media(max-height:520px)]:text-[11px]">
+      {label}
+    </span>
+  );
+
+  const creditsText = usingCredits && (
+    <span
+      className={`whitespace-nowrap font-mono text-[10.5px] font-semibold text-[#F87171] tabular-nums sm:text-[12px] lg:text-[13px] [@media(max-height:520px)]:text-[10px] ${
+        privacyShield ? 'privacy-blur' : 'privacy-clear'
+      }`}
+    >
+      {creditsBalanceUsd === null ? 'Credits' : `${formatCurrency(creditsBalanceUsd, privacyShield)} credits`}
+    </span>
+  );
+
+  const leftText = clampedUsed !== null && (
+    <span
+      className={`whitespace-nowrap font-mono text-[10.5px] text-zinc-400 tabular-nums lg:text-[11.5px] xl:text-[12.5px] [@media(max-height:520px)]:text-[10px] ${
+        compact ? 'hidden sm:inline' : ''
+      }`}
+    >
+      {100 - clampedUsed}% left
+    </span>
+  );
+
+  const paceText =
+    pacing.etaMinutesToFull !== null ? (
+      <span
+        className={`truncate whitespace-nowrap font-mono text-[10px] font-medium xl:text-[11px] [@media(max-height:520px)]:text-[9.5px] ${
+          pacing.paceColor === 'danger' ? 'text-[#F87171]' : 'text-[#FBBF24]'
+        } ${compact ? 'hidden sm:inline' : ''}`}
+      >
+        {formatEtaMinutes(pacing.etaMinutesToFull)}
+      </span>
+    ) : pacing.underpaceWarning ? (
+      <span
+        className={`truncate whitespace-nowrap font-mono text-[10px] font-medium text-[#F87171]/90 xl:text-[11px] [@media(max-height:520px)]:text-[9.5px] ${
+          compact ? 'hidden sm:inline' : ''
+        }`}
+      >
+        <span className="hidden lg:inline">Won&apos;t finish in time</span>
+        <span className="lg:hidden">Behind pace</span>
+      </span>
+    ) : null;
+
+  const countdown = (className: string) => (
+    <LiveCountdown
+      resetsAt={resetsAt}
+      usedPercent={usedPercent}
+      parentNowMs={nowMs}
+      className={`whitespace-nowrap font-mono text-[10.5px] tabular-nums sm:text-[11px] lg:text-[11.5px] xl:text-[12px] [@media(max-height:520px)]:text-[10px] ${
+        pacing.underpaceWarning ? 'font-medium text-[#F87171]' : 'text-zinc-400'
+      } ${className}`}
+      title={
+        pacing.underpaceWarning && pacing.projectedFinalPercent !== null
+          ? `At current average pace (~${pacing.projectedFinalPercent}% used by reset), unused quota will expire — speed up.`
+          : undefined
+      }
+    />
+  );
+
+  if (meterStyle === 'gauge') {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1" title={meterTitle}>
+        <GaugeMeter {...meter} className="min-h-0 w-full shrink grow basis-32 sm:basis-44" />
+        <div className="flex shrink-0 flex-wrap items-baseline justify-center gap-x-2 text-center">
+          {labelText}
+          {creditsText || paceText || leftText}
+          {countdown(compact ? 'sm:basis-full' : 'basis-full')}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-1 sm:space-y-1.5 xl:space-y-2 [@media(max-height:520px)]:space-y-0.5">
-      <div className="flex items-baseline justify-between gap-1.5">
-        <span className="shrink-0 whitespace-nowrap text-[11.5px] font-medium text-zinc-400 sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[11px]">
-          {label}
-        </span>
-
-        {usingCredits ? (
+    <div
+      className="flex min-h-0 flex-1 flex-col justify-center gap-1 sm:gap-1.5 xl:gap-2.5 [@media(max-height:520px)]:gap-1"
+      title={meterTitle}
+    >
+      <div className="flex shrink-0 items-baseline justify-between gap-1.5">
+        {labelText}
+        <div className="flex shrink-0 items-baseline gap-1.5 font-mono whitespace-nowrap lg:gap-2">
           <span
-            className={`whitespace-nowrap font-mono text-[11.5px] font-semibold text-[#F87171] tabular-nums sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[11px] ${
-              privacyShield ? 'privacy-blur' : 'privacy-clear'
+            className={`text-[17px] leading-none font-semibold tabular-nums sm:text-[19px] lg:text-[24px] xl:text-[28px] [@media(max-height:520px)]:text-[14px] ${
+              clampedUsed === null ? 'text-zinc-500' : 'text-zinc-50'
             }`}
           >
-            Credits
-            {creditsBalanceUsd !== null ? ` · ${formatCurrency(creditsBalanceUsd, privacyShield)}` : ''}
+            {clampedUsed === null ? '—' : `${clampedUsed}%`}
           </span>
-        ) : usedPercent === null ? (
-          <span className="font-mono text-[11.5px] text-zinc-500 xl:text-[13.5px]">—</span>
-        ) : (
-          <div className="flex shrink-0 items-baseline gap-1 whitespace-nowrap font-mono tabular-nums lg:gap-1.5">
-            <span
-              className={`text-[11.5px] font-semibold sm:text-[12px] lg:text-[13px] xl:text-[14px] [@media(max-height:520px)]:text-[11px] ${colors.text}`}
-            >
-              {clampedUsed}%
-              <span className={compact ? 'hidden sm:inline' : ''}> used</span>
+          {clampedUsed !== null && (
+            <span className="text-[10.5px] text-zinc-200 lg:text-[11.5px] xl:text-[12.5px] [@media(max-height:520px)]:text-[10px]">
+              used
             </span>
-            <span
-              className={`text-[10.5px] text-zinc-500 lg:text-[11.5px] xl:text-[12.5px] [@media(max-height:520px)]:text-[10px] ${
-                compact ? 'hidden sm:inline' : ''
-              }`}
-            >
-              · {leftPct}% left
-            </span>
-          </div>
-        )}
+          )}
+          {creditsText || leftText}
+        </div>
       </div>
 
-      <div
-        className="relative h-[7px] w-full rounded-full bg-white/[0.08] sm:h-[8px] xl:h-[9px] [@media(max-height:520px)]:h-[6px]"
-        title={
-          pacing.elapsedPercent !== null
-            ? `Time elapsed: ${Math.round(pacing.elapsedPercent)}% · Used: ${usedPercent ?? 0}%`
-            : usedPercent !== null
-              ? `Used: ${usedPercent}%`
-              : 'Waiting for data'
-        }
-      >
-        <div
-          className={`h-full rounded-full transition-[width] duration-300 ${colors.fill}`}
-          style={{ width: `${usedPercent === null ? 0 : Math.max(clampedUsed > 0 ? 2 : 0, clampedUsed)}%` }}
-        />
+      <BarMeter {...meter} className="max-h-12 min-h-2.5 shrink grow basis-8" />
 
-        {pacing.elapsedPercent !== null ? (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute -top-[2.5px] -bottom-[2.5px] w-[2.5px] -translate-x-1/2 rounded-full ring-1 ring-[#09090B] transition-[left] duration-300 xl:-top-[3px] xl:-bottom-[3px] xl:w-[3px] ${colors.marker}`}
-            style={{ left: `${Math.min(99, Math.max(1, pacing.elapsedPercent))}%` }}
-          />
-        ) : usedPercent === 0 ? (
-          <div
-            aria-hidden="true"
-            title="Window parked at 0:00 — timer starts on first use"
-            className="pointer-events-none absolute -top-[2.5px] -bottom-[2.5px] left-[1%] w-[2.5px] -translate-x-1/2 rounded-full bg-zinc-400 ring-1 ring-[#09090B] xl:-top-[3px] xl:-bottom-[3px] xl:w-[3px]"
-          />
-        ) : null}
-      </div>
-
-      <div className="flex items-center justify-between gap-1.5 font-mono text-[10.5px] tabular-nums sm:text-[11px] lg:text-[11.5px] xl:text-[12px] [@media(max-height:520px)]:text-[10px]">
-        <LiveCountdown
-          resetsAt={resetsAt}
-          usedPercent={usedPercent}
-          parentNowMs={nowMs}
-          className={`whitespace-nowrap ${pacing.underpaceWarning ? 'font-medium text-[#F87171]' : 'text-zinc-500'}`}
-          title={
-            pacing.underpaceWarning && pacing.projectedFinalPercent !== null
-              ? `At current average pace (~${pacing.projectedFinalPercent}% used by reset), unused quota will expire — speed up.`
-              : undefined
-          }
-        />
-
-        {pacing.etaMinutesToFull !== null ? (
-          <span
-            className={`truncate whitespace-nowrap text-[10px] font-medium xl:text-[11px] [@media(max-height:520px)]:text-[9.5px] ${
-              pacing.paceColor === 'danger' ? 'text-[#F87171]' : 'text-[#FBBF24]'
-            } ${compact ? 'hidden sm:inline' : ''}`}
-          >
-            {formatEtaMinutes(pacing.etaMinutesToFull)}
-          </span>
-        ) : pacing.underpaceWarning ? (
-          <span
-            className={`truncate whitespace-nowrap text-[10px] font-medium text-[#F87171]/90 xl:text-[11px] [@media(max-height:520px)]:text-[9.5px] ${
-              compact ? 'hidden sm:inline' : ''
-            }`}
-          >
-            <span className="hidden lg:inline">Won&apos;t finish in time</span>
-            <span className="lg:hidden">Behind pace</span>
-          </span>
-        ) : null}
+      <div className="flex shrink-0 items-center justify-between gap-1.5">
+        {countdown('')}
+        {paceText}
       </div>
     </div>
   );

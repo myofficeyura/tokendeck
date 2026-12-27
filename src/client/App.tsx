@@ -16,6 +16,7 @@ import {
 import { playQuotaChime } from './lib/sound.js';
 import { Header } from './components/Header.tsx';
 import { ProviderCard } from './components/ProviderCard.tsx';
+import type { MeterStyle } from './components/Meters.tsx';
 import { AgentDetailView, type DetailSection } from './components/AgentDetailView.tsx';
 import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
@@ -25,6 +26,7 @@ import { PhoneConnectModal } from './components/PhoneConnectModal.tsx';
 // Bump the version whenever DashboardResponse changes shape
 const LIVE_CACHE_KEY = 'tokendeck_live_cache_v28';
 const OLED_DIM_KEY = 'tokendeck_oled_dim';
+const METER_STYLE_KEY = 'tokendeck_meter_style';
 
 const params = new URLSearchParams(window.location.search);
 const isDeskParam = params.get('desk') === '1';
@@ -33,9 +35,17 @@ const isPhoneClient =
   /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
   !['localhost', '127.0.0.1'].includes(window.location.hostname);
 
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function readCachedLiveDashboard(): DashboardResponse | null {
   try {
-    const cached = JSON.parse(localStorage.getItem(LIVE_CACHE_KEY) ?? 'null') as DashboardResponse | null;
+    const cached = JSON.parse(readStorage(LIVE_CACHE_KEY) ?? 'null') as DashboardResponse | null;
     return cached && { ...cached, refreshing: true };
   } catch {
     return null;
@@ -46,7 +56,7 @@ function writeStorage(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
-    // Storage is full or blocked; it only speeds up the next start
+    // Storage is full or blocked: the next start is slower and back to the default look
   }
 }
 
@@ -83,13 +93,10 @@ export default function App() {
   const [isScanning, setIsScanning] = useState(false);
   const [installingHook, setInstallingHook] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [oledDim, setOledDim] = useState(() => {
-    try {
-      return localStorage.getItem(OLED_DIM_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [oledDim, setOledDim] = useState(() => readStorage(OLED_DIM_KEY) === 'true');
+  const [meterStyle, setMeterStyle] = useState<MeterStyle>(() =>
+    readStorage(METER_STYLE_KEY) === 'gauge' ? 'gauge' : 'bars',
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [dialog, setDialog] = useState<'settings' | 'palette' | 'share' | 'phone' | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -181,6 +188,8 @@ export default function App() {
     document.documentElement.classList.toggle('oled-dim', oledDim);
     writeStorage(OLED_DIM_KEY, String(oledDim));
   }, [oledDim]);
+
+  useEffect(() => writeStorage(METER_STYLE_KEY, meterStyle), [meterStyle]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -361,6 +370,7 @@ export default function App() {
       provider && (
         <ProviderCard
           provider={provider}
+          meterStyle={meterStyle}
           mode={data.mode}
           privacyShield={settings.privacyShield}
           nowMs={nowMs}
@@ -404,6 +414,7 @@ export default function App() {
             <AgentDetailView
               key={selectedProvider.id}
               provider={selectedProvider}
+              meterStyle={meterStyle}
               mode={data.mode}
               section={detailSection}
               customPath={settings.customPaths[selectedProvider.id] ?? ''}
@@ -418,7 +429,13 @@ export default function App() {
         ) : (
           <main className="flex min-h-0 w-full flex-1 flex-col p-2 sm:p-3 lg:p-4 xl:p-5 [@media(max-height:520px)]:p-1.5">
             {/* Left half: Claude Code over Codex. Right half: Antigravity. */}
-            <div className="view-slide-back grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.08fr)] gap-2 sm:grid-cols-2 sm:grid-rows-1 sm:gap-3 lg:gap-4 [@media(max-height:520px)]:gap-2">
+            <div
+              className={`view-slide-back grid min-h-0 w-full flex-1 grid-cols-1 gap-2 sm:grid-cols-2 sm:grid-rows-1 sm:gap-3 lg:gap-4 [@media(max-height:520px)]:gap-2 ${
+                meterStyle === 'gauge'
+                  ? 'grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.6fr)]'
+                  : 'grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.08fr)]'
+              }`}
+            >
               <div className="contents sm:grid sm:h-full sm:min-h-0 sm:grid-rows-2 sm:gap-3 lg:gap-4 [@media(max-height:520px)]:gap-2">
                 {card('anthropic')}
                 {card('openai')}
@@ -432,10 +449,12 @@ export default function App() {
       {dialog === 'settings' && (
         <SettingsDrawer
           data={data}
+          meterStyle={meterStyle}
           oledDim={oledDim}
           onClose={closeDialog}
           onToggleDemo={toggleDemo}
           onTogglePrivacy={togglePrivacy}
+          onMeterStyleChange={setMeterStyle}
           onToggleOledDim={() => setOledDim((on) => !on)}
           onSaveSettings={handleSaveSettings}
           onTestAlert={() =>

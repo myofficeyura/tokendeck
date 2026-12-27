@@ -17,6 +17,7 @@ import {
   getSyncStatus,
   STATUS_COLORS,
 } from '../lib/format.js';
+import type { MeterStyle } from './Meters.tsx';
 import { QuotaBar } from './QuotaBar.tsx';
 
 export type DetailSection = 'overview' | 'sync' | 'activity';
@@ -24,6 +25,7 @@ type ActivityRange = '7d' | '30d' | 'lifetime' | 'custom';
 
 interface AgentDetailViewProps {
   provider: ProviderView;
+  meterStyle: MeterStyle;
   mode: DashboardResponse['mode'];
   section: DetailSection;
   customPath: string;
@@ -60,6 +62,7 @@ function toDateInput(d: Date): string {
 
 export function AgentDetailView({
   provider,
+  meterStyle,
   mode,
   section,
   customPath,
@@ -112,6 +115,7 @@ export function AgentDetailView({
   }, [filteredHistory]);
 
   const colors = STATUS_COLORS[provider.status];
+  const metersLayout = meterStyle === 'gauge' ? 'grid grid-cols-2 gap-4' : 'space-y-5';
   const usageLink = USAGE_URLS[provider.id];
   const { label: syncLabel, isLive: showGreenSync } = getSyncStatus(provider, nowMs);
 
@@ -280,13 +284,15 @@ export function AgentDetailView({
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full rounded-xl bg-zinc-100 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
-          >
-            {saving ? 'Saving…' : 'Save Settings'}
-          </button>
+          {(planInput ?? creditsInput ?? pathInput) !== null && (
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full rounded-xl bg-zinc-100 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
+            >
+              {saving ? 'Saving…' : 'Save Settings'}
+            </button>
+          )}
         </form>
       </div>
     );
@@ -477,28 +483,33 @@ export function AgentDetailView({
                 className={`space-y-3 ${idx > 0 ? 'border-t border-white/8 pt-4' : ''}`}
               >
                 <p className="text-sm font-semibold text-zinc-200">{sub.label}</p>
-                <QuotaBar
-                  label="5-hour"
-                  usedPercent={sub.usedPercent}
-                  resetsAt={sub.resetsAt}
-                  windowMinutes={300}
-                  nowMs={nowMs}
-                  privacyShield={privacyShield}
-                />
-                <QuotaBar
-                  label="Weekly"
-                  usedPercent={sub.weeklyUsedPercent}
-                  resetsAt={sub.weeklyResetsAt}
-                  windowMinutes={10080}
-                  nowMs={nowMs}
-                  privacyShield={privacyShield}
-                />
+                <div className={metersLayout}>
+                  <QuotaBar
+                    meterStyle={meterStyle}
+                    label="5-hour"
+                    usedPercent={sub.usedPercent}
+                    resetsAt={sub.resetsAt}
+                    windowMinutes={300}
+                    nowMs={nowMs}
+                    privacyShield={privacyShield}
+                  />
+                  <QuotaBar
+                    meterStyle={meterStyle}
+                    label="Weekly"
+                    usedPercent={sub.weeklyUsedPercent}
+                    resetsAt={sub.weeklyResetsAt}
+                    windowMinutes={10080}
+                    nowMs={nowMs}
+                    privacyShield={privacyShield}
+                  />
+                </div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="mt-5 space-y-4">
+          <div className={`mt-5 ${metersLayout}`}>
             <QuotaBar
+              meterStyle={meterStyle}
               label="5-hour"
               usedPercent={provider.fiveHour.usedPercent}
               resetsAt={provider.fiveHour.resetsAt}
@@ -509,6 +520,7 @@ export function AgentDetailView({
               privacyShield={privacyShield}
             />
             <QuotaBar
+              meterStyle={meterStyle}
               label="Weekly"
               usedPercent={provider.weekly.usedPercent}
               resetsAt={provider.weekly.resetsAt}

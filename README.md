@@ -10,8 +10,11 @@
 
 ## Preview
 
-### Home View (Exact Remaining %)
-![tokendeck Home View](docs/hero-screenshot.png)
+### Home View, Bold Bars
+![tokendeck home view with bold bars](docs/hero-screenshot.png)
+
+### Home View, Gauges
+![tokendeck home view with speedometer gauges](docs/gauge-view.png)
 
 ### Drill-Down Detail View (Phone-Settings Style)
 ![tokendeck Agent Detail View](docs/detail-view.png)
@@ -64,9 +67,10 @@ The `claude` and `agy` CLIs must be installed and signed in with the same accoun
   - **Fullscreen PWA:** Install via **Add to Home Screen** on Android or iOS for a dedicated always-on display.
 - **Balanced 50/50 Split Deck** — Left half holds **Claude Code** (top, 2 bars) and **Codex** (bottom, 2 bars). Right half holds **Antigravity** (full height, 4 bars). Zero scroll on desktop, tablet, mobile landscape, and mobile portrait — with larger, easier-to-read text on phones.
 - **Burn-Rate ETA & Live Tab Indicator** — Warns when a bar is burning fast enough to hit 100% before reset (`~42m to 100%`), updates the browser tab title & icon with your lowest remaining %, and supports a native Windows system tray (`--tray`).
-- **Quiet Settings Extras** — Toggle **OLED Dim Mode** (pure black for overnight desk phones), **Sound Chime** alerts, **CSV/JSON Backup Export**, and on-demand **Check for Updates** cleanly inside Settings.
+- **Two Looks: Bold Bars or Gauges** — Pick thick bars or car-style speedometer dials in **Settings → Appearance**. Each device remembers its own choice, so a desk phone can show gauges while your PC shows bars. **OLED Dim Mode** (pure black for overnight desk phones) is there too.
+- **Quiet Settings Extras** — **Sound Chime** alerts, **CSV/JSON Backup Export**, and on-demand **Check for Updates** cleanly inside Settings.
 - **Instant Local Response** — Persistent file-index caching (`~/.tokendeck/file_index.json`), non-blocking Stale-While-Revalidate updates for the `claude` and `agy` CLIs, `localStorage` instant paint, and live SSE push (`/api/events`) keep dashboard loads instant.
-- **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **time-interval pace marker** showing green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.
+- **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **white time mark** showing how much of the window has passed, and colored green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.
 - **Phone-Settings Drill-Down** — Tap any agent to slide into **Sync & Credits** (live sync, Smart Paste, plan & balance) and **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions).
 - **1:1 Share Card** — Exports crisp `1080×1080` square PNG cards featuring **total lifetime tokens & sessions** across every agent alongside exact `% left`.
 - **Date-Aware 2x Promo Tracking** — Shows Claude's Holiday 2x Promo through Jan 3, 2027 4:00 PM PT and reverts automatically after expiry.
