@@ -14,6 +14,7 @@ import {
   formatRelativeTime,
   formatShortEndDate,
   formatTokens,
+  getSyncStatus,
   STATUS_COLORS,
 } from '../lib/format.js';
 import { QuotaBar } from './QuotaBar.tsx';
@@ -45,7 +46,7 @@ const USAGE_URLS: Partial<Record<ProviderId, { label: string; url: string }>> = 
 };
 
 const SYNC_SOURCES: Record<ProviderId, { name: string; defaultPath: string }> = {
-  anthropic: { name: 'Official Claude Code statusLine hook', defaultPath: '~/.claude/projects' },
+  anthropic: { name: 'Official Claude Code CLI (`claude`), plus the optional statusLine hook', defaultPath: '~/.claude/projects' },
   openai: { name: 'Codex rollout rate_limits logs', defaultPath: '~/.codex/sessions' },
   antigravity: { name: 'Official `agy usage --json` CLI', defaultPath: '~/.gemini/antigravity' },
 };
@@ -112,7 +113,7 @@ export function AgentDetailView({
 
   const colors = STATUS_COLORS[provider.status];
   const usageLink = USAGE_URLS[provider.id];
-  const showGreenSync = provider.syncMode === 'auto_synced';
+  const { label: syncLabel, isLive: showGreenSync } = getSyncStatus(provider, nowMs);
 
   const handleApplyPaste = async () => {
     setSaving(true);
@@ -151,7 +152,7 @@ export function AgentDetailView({
                   : 'border-white/10 bg-white/[0.04] text-zinc-300'
               }`}
             >
-              {provider.syncLabel}
+              {syncLabel}
             </span>
           </div>
 
@@ -163,7 +164,7 @@ export function AgentDetailView({
                   <div className="text-xs leading-relaxed text-zinc-300">
                     <p className="font-medium text-zinc-100">Official hook active</p>
                     <p className="text-zinc-500">
-                      Every Claude Code prompt refreshes your exact 5h &amp; weekly % automatically.
+                      Every Claude Code prompt in a terminal also refreshes your 5h &amp; weekly % at once.
                       {provider.hookStatus.lastUpdatedAt &&
                         ` Last live ping: ${formatRelativeTime(provider.hookStatus.lastUpdatedAt, nowMs)}.`}
                     </p>
@@ -464,7 +465,7 @@ export function AgentDetailView({
           <span
             className={`font-mono text-xs ${showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-400'}`}
           >
-            {provider.syncLabel}
+            {syncLabel}
           </span>
         </div>
 
@@ -518,7 +519,7 @@ export function AgentDetailView({
           </div>
         )}
 
-        {mode === 'live' && provider.id === 'anthropic' && !provider.hookStatus?.installed && (
+        {mode === 'live' && provider.id === 'anthropic' && provider.limitsUpdatedAt === null && !provider.hookStatus?.installed && (
           <button
             type="button"
             disabled={installingHook}
@@ -552,7 +553,7 @@ export function AgentDetailView({
                 showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-400'
               }`}
             >
-              {provider.planLabel ?? provider.syncLabel}
+              {provider.planLabel ?? syncLabel}
             </span>
             <ChevronRight className="h-4 w-4 text-zinc-600" />
           </div>

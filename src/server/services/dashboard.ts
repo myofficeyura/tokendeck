@@ -11,7 +11,7 @@ import type {
 import { nextWeeklyReset } from '../../shared/pacing.js';
 import { getActivePromo } from '../../shared/promos.js';
 import { PROVIDER_ADAPTERS } from '../adapters/index.js';
-import { isAgyRefreshing, onAgySettled, triggerAgyRefresh } from '../adapters/antigravity.js';
+import { isAnyCliRefreshing, onCliSettled, refreshAllClis } from '../adapters/cliPoller.js';
 import { buildDemoDashboard } from '../demo.js';
 import { loadState } from '../store.js';
 
@@ -49,12 +49,12 @@ function computeHealth(
   return 'healthy';
 }
 
-/** A window whose reset time has passed is empty again, whatever was last recorded. */
-function currentWindow({ usedPercent, resetsAt }: WindowReading, nowMs: number) {
+/** What a reading still says now: past its reset time, only `afterReset` is known of the usage. */
+function currentWindow({ usedPercent, resetsAt }: WindowReading, nowMs: number, afterReset: 0 | null) {
   const resetMs = Date.parse(resetsAt ?? '');
   const used = typeof usedPercent === 'number' ? Math.min(100, Math.max(0, Math.round(usedPercent))) : null;
   return {
-    usedPercent: used !== null && resetMs <= nowMs ? 0 : used,
+    usedPercent: used !== null && resetMs <= nowMs ? afterReset : used,
     resetsAt: resetMs > nowMs ? new Date(resetMs).toISOString() : null,
   };
 }
@@ -72,23 +72,26 @@ export function mergeProvider(
   const manual = state.manual[scan.providerId] ?? {};
   const activePromo = getActivePromo(scan.providerId, nowMs);
 
-  // agy is polled continuously, so there a manual reading only wins for 5 minutes
-  const liveUpdatedMs = scan.providerId === 'antigravity' ? nowMs - 5 * 60_000 : scan.exactUpdatedMs;
-  const manualIsNewer = Date.parse(manual.updatedAt ?? '') > liveUpdatedMs;
+  const manualUpdatedMs = Date.parse(manual.updatedAt ?? '') || 0;
+  const manualIsNewer = manualUpdatedMs > scan.exactUpdatedMs;
+  const limitsUpdatedMs = Math.max(manualUpdatedMs, scan.exactUpdatedMs);
+
+  // Codex logs every turn here, so no newer reading means no use since the reset. The other two are also
+  // used where this machine sees nothing, so until they are read again their usage is unknown, not 0%.
+  const afterReset = scan.providerId === 'openai' ? 0 : null;
 
   const pickWindow = (manualReading: WindowReading, exactReading: WindowReading) => {
-    const exact = currentWindow(exactReading, nowMs);
+    const exact = currentWindow(exactReading, nowMs, afterReset);
     if (typeof manualReading.usedPercent !== 'number') return exact;
     const manualExpired = Date.parse(manualReading.resetsAt ?? '') <= nowMs;
     if (exact.usedPercent !== null && (!manualIsNewer || manualExpired)) return exact;
-    return currentWindow({ ...manualReading, resetsAt: manualReading.resetsAt ?? exact.resetsAt }, nowMs);
+    return currentWindow({ ...manualReading, resetsAt: manualReading.resetsAt ?? exact.resetsAt }, nowMs, afterReset);
   };
 
   let fiveHour = pickWindow(
     { usedPercent: manual.fiveHourUsedPercent, resetsAt: manual.fiveHourResetsAt },
     scan.exactFiveHour ?? {},
   );
-  if (fiveHour.usedPercent === null) fiveHour.resetsAt = scan.estimatedWindowResetsAt;
   let weekly = pickWindow(
     { usedPercent: manual.weeklyUsedPercent, resetsAt: manual.weeklyResetsAt },
     scan.exactWeekly ?? {},
@@ -124,7 +127,10 @@ export function mergeProvider(
   const balanceUsd = manual.creditsBalanceUsd ?? scan.exactCredits?.balanceUsd ?? null;
   const hasCredits = (balanceUsd !== null && balanceUsd > 0) || Boolean(scan.exactCredits?.hasCredits);
   const usingCredits =
-    (manual.usingCreditsOverride === true && (!hasExact || manualIsNewer) && fiveHour.usedPercent !== 0) ||
+    (manual.usingCreditsOverride === true &&
+      (!hasExact || manualIsNewer) &&
+      fiveHour.usedPercent !== 0 &&
+      !(Date.parse(manual.fiveHourResetsAt ?? '') <= nowMs)) ||
     (!pools && fiveHour.usedPercent === 100 && hasCredits);
 
   const syncMode: SyncMode =
@@ -157,6 +163,7 @@ export function mergeProvider(
     dailyHistory: scan.dailyHistory,
     activePromo,
     hookStatus: scan.hookStatus,
+    limitsUpdatedAt: limitsUpdatedMs ? new Date(limitsUpdatedMs).toISOString() : null,
     note: activePromo
       ? `${activePromo.label} active (${activePromo.multiplier}x limit · auto-reverts after ${new Date(activePromo.endsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}). ${scan.note}`
       : scan.note,
@@ -167,7 +174,7 @@ const CACHE_TTL_MS = 10_000;
 let cachedScans: { ts: number; results: LocalAdapterScanResult[] } | null = null;
 let dashboardChangeListener: (() => void) | null = null;
 
-onAgySettled(() => {
+onCliSettled(() => {
   cachedScans = null;
   dashboardChangeListener?.();
 });
@@ -197,12 +204,12 @@ export function getDashboard(options: { demo?: boolean; forceScan?: boolean } = 
   const providers = scanAllAdapters(state).map((scan) =>
     mergeProvider(scan, state, Date.now()),
   );
-  return { mode: 'live', refreshing: isAgyRefreshing(), providers, settings: state.settings };
+  return { mode: 'live', refreshing: isAnyCliRefreshing(), providers, settings: state.settings };
 }
 
-/** Re-reads the local logs now and asks `agy` for fresh limits in the background. */
+/** Re-reads the local logs now and asks the CLIs for fresh limits in the background. */
 export function rescan(): DashboardResponse {
-  triggerAgyRefresh(true);
+  refreshAllClis();
   return getDashboard({ forceScan: true });
 }
 

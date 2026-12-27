@@ -57,14 +57,12 @@ export interface LocalAdapterScanResult {
   sparkline5h: number[];
   /** Tokens per hour estimated from recent active buckets */
   burnRateTokensPerHour: number;
-  /** Estimated reset ISO from the oldest turn in the 5h window */
-  estimatedWindowResetsAt: string | null;
   /** The exact* values are as last recorded by the official local source; they may be past their reset */
   exactFiveHour: QuotaWindowState | null;
   exactWeekly: QuotaWindowState | null;
   exactCredits: { balanceUsd: number | null; hasCredits: boolean } | null;
   exactSubQuotas: ExactSubQuota[] | null;
-  /** When exactFiveHour and exactWeekly were recorded */
+  /** When the exact* values were recorded; 0 if never */
   exactUpdatedMs: number;
   dailyHistory: DailyActivity[];
   hookStatus: ClaudeHookStatus | null;
@@ -135,6 +133,8 @@ export interface ProviderView {
   dailyHistory: DailyActivity[];
   activePromo: ActivePromoView | null;
   hookStatus: ClaudeHookStatus | null;
+  /** When the limits shown were read from their source; null if they never were */
+  limitsUpdatedAt: string | null;
   note: string;
 }
 

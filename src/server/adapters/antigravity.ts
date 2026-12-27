@@ -1,22 +1,15 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type {
   ExactSubQuota,
   LocalAdapterScanResult,
   ProviderAdapter,
   ProviderAdapterContext,
 } from '../../shared/types.js';
-import { DATA_DIR, writeFileAtomic } from '../store.js';
+import { CliPoller, runCli } from './cliPoller.js';
 import { scanUsage, type LogParser } from './usageLogs.js';
 import { statLogFile, type LogFile } from './utils.js';
-
-const execFileAsync = promisify(execFile);
-
-const AGY_CACHE_FILE = path.join(DATA_DIR, 'agy_cache.json');
-const AGY_STALE_MS = 45_000;
 
 interface AgyUsageOutput {
   command?: {
@@ -29,71 +22,14 @@ interface AgyUsageOutput {
   };
 }
 
-let agySubQuotas: ExactSubQuota[] | null = null;
-let agyCacheLoaded = false;
-let agyRefreshing = false;
-let agyLastAttemptMs = 0;
-let agySettledListener: (() => void) | null = null;
-
-function loadAgyCache(): void {
-  if (agyCacheLoaded) return;
-  agyCacheLoaded = true;
-  try {
-    const cached = JSON.parse(fs.readFileSync(AGY_CACHE_FILE, 'utf8')) as {
-      subQuotas?: ExactSubQuota[];
-      fetchedAt?: number;
-    };
-    if (Array.isArray(cached.subQuotas) && cached.subQuotas.length > 0) {
-      agySubQuotas = cached.subQuotas;
-      agyLastAttemptMs = cached.fetchedAt ?? 0;
-    }
-  } catch {
-    // Missing or corrupted cache
-  }
-}
-
-export function isAgyRefreshing(): boolean {
-  return agyRefreshing;
-}
-
-/** Called when a background refresh ends, whether or not it succeeded. */
-export function onAgySettled(listener: () => void): void {
-  agySettledListener = listener;
-}
-
-/** Runs in the background: `agy` takes seconds, so scans use the last known values meanwhile. */
-export function triggerAgyRefresh(force = false): void {
-  loadAgyCache();
-  if (agyRefreshing || (!force && Date.now() - agyLastAttemptMs < AGY_STALE_MS)) return;
-
-  agyRefreshing = true;
-  agyLastAttemptMs = Date.now();
-  void fetchAgyUsage()
-    .then((subQuotas) => {
-      if (subQuotas.length === 0) return;
-      agySubQuotas = subQuotas;
-      void writeFileAtomic(AGY_CACHE_FILE, JSON.stringify({ subQuotas, fetchedAt: Date.now() })).catch(() => {});
-    })
-    .catch(() => {
-      // Not installed, signed out or timed out: keep the last known values
-    })
-    .finally(() => {
-      agyRefreshing = false;
-      agySettledListener?.();
-    });
-}
-
-async function fetchAgyUsage(): Promise<ExactSubQuota[]> {
-  const { stdout } = await execFileAsync(process.platform === 'win32' ? 'agy.exe' : 'agy', ['usage', '--json'], {
-    timeout: 8000,
-    windowsHide: true,
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  const groups = (JSON.parse(stdout) as AgyUsageOutput).command?.data?.groups ?? [];
+const agyPoller = new CliPoller<ExactSubQuota[]>('agy_cache.json', 45_000, async () => {
+  const groups = (JSON.parse(await runCli('agy usage --json')) as AgyUsageOutput).command?.data?.groups ?? [];
   const toUsedPercent = (fraction: number | undefined) =>
     typeof fraction === 'number' ? (1 - fraction) * 100 : null;
+  // An unused limit has no reset yet, which agy may report as the Unix epoch
+  const toReset = (time: string | null | undefined) => (Date.parse(time ?? '') > 0 ? time! : null);
 
-  return groups.flatMap(({ name = '', buckets = [] }) => {
+  const subQuotas = groups.flatMap(({ name = '', buckets = [] }) => {
     const id = /gemini/i.test(name) ? 'gemini' : /claude|gpt/i.test(name) ? 'claude_gpt' : null;
     if (!id) return [];
     const fiveHour = buckets.find((b) => b.window === '5h' || /five\s*hour|5h/i.test(b.name ?? ''));
@@ -101,12 +37,13 @@ async function fetchAgyUsage(): Promise<ExactSubQuota[]> {
     return {
       id,
       usedPercent: toUsedPercent(fiveHour?.remaining_fraction),
-      resetsAt: fiveHour?.reset_time ?? null,
+      resetsAt: toReset(fiveHour?.reset_time),
       weeklyUsedPercent: toUsedPercent(weekly?.remaining_fraction),
-      weeklyResetsAt: weekly?.reset_time ?? null,
+      weeklyResetsAt: toReset(weekly?.reset_time),
     };
   });
-}
+  return subQuotas.length > 0 ? subQuotas : null;
+});
 
 interface TranscriptRecord {
   created_at?: string;
@@ -156,7 +93,8 @@ export class AntigravityAdapter implements ProviderAdapter {
   }
 
   scan({ customPath, nowMs }: ProviderAdapterContext): LocalAdapterScanResult {
-    triggerAgyRefresh();
+    agyPoller.refresh();
+    const limits = agyPoller.latest;
 
     const baseDir = customPath && fs.existsSync(customPath) ? customPath : this.getDefaultPaths()[0];
     const brainDir = path.join(baseDir, 'brain');
@@ -186,21 +124,20 @@ export class AntigravityAdapter implements ProviderAdapter {
     return {
       ...usage,
       filesScanned: sessions.size,
-      estimatedWindowResetsAt: null,
       providerId: this.id,
-      detected: agySubQuotas !== null || fs.existsSync(baseDir),
+      detected: limits !== null || fs.existsSync(baseDir),
       planType: null,
       exactFiveHour: null,
       exactWeekly: null,
-      exactUpdatedMs: 0,
+      exactUpdatedMs: limits?.fetchedAt ?? 0,
       exactCredits: null,
-      exactSubQuotas: agySubQuotas,
+      exactSubQuotas: limits?.data ?? null,
       hookStatus: null,
-      note: agySubQuotas
+      note: limits
         ? 'Exact 5h & weekly limits auto-synced from the official `agy usage --json` CLI; tokens & sessions from ~/.gemini/antigravity.'
-        : agyRefreshing
+        : agyPoller.refreshing
           ? 'Fetching live limits from the official `agy usage --json` CLI…'
-          : 'Install and sign in to the official Antigravity CLI (`agy`) for live limits.',
+          : 'Install and sign in to the official Antigravity CLI (`agy` 1.5.22 or later) for live limits.',
     };
   }
 }

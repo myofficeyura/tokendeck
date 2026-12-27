@@ -68,6 +68,14 @@ function LiveCountdown({
     );
   }
 
+  if (usedPercent === null) {
+    return (
+      <span className={className} title="The last reading is from before this window. A new one appears on the next sync.">
+        Waiting for live data
+      </span>
+    );
+  }
+
   return (
     <span
       className={className}

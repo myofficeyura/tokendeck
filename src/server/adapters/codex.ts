@@ -33,8 +33,11 @@ function createCodexParser(file: LogFile): LogParser {
 
       let raw: Record<string, number> | undefined;
       if (type === 'event_msg' && payload.type === 'token_count') {
-        if (payload.rate_limits && ts >= (parser.rateLimits?.ts ?? 0)) {
-          parser.rateLimits = { ts, data: payload.rate_limits };
+        const limits = payload.rate_limits;
+        // Some models have a limit of their own, logged under another id
+        const isMainLimit = (limits?.limit_id ?? 'codex') === 'codex';
+        if (limits && isMainLimit && ts >= (parser.rateLimits?.ts ?? 0)) {
+          parser.rateLimits = { ts, data: limits };
         }
         raw = payload.info?.last_token_usage;
         sawTokenCount ||= raw !== undefined;

@@ -5,6 +5,7 @@ import {
   formatShortEndDate,
   formatTokens,
   formatTokensCompact,
+  getSyncStatus,
   STATUS_COLORS,
 } from '../lib/format.js';
 import { QuotaBar } from './QuotaBar.tsx';
@@ -29,9 +30,8 @@ export const ProviderCard = memo(function ProviderCard({
   onInstallClaudeHook,
 }: ProviderCardProps) {
   const colors = STATUS_COLORS[provider.status];
-  const isClaudeAwaitingHook =
-    mode === 'live' && provider.id === 'anthropic' && provider.fiveHour.usedPercent === null;
-  const showGreenSync = provider.syncMode === 'auto_synced';
+  const isClaudeUnread = mode === 'live' && provider.id === 'anthropic' && provider.limitsUpdatedAt === null;
+  const { label: syncLabel, isLive: showGreenSync } = getSyncStatus(provider, nowMs);
 
   const fullBadge = `${formatTokens(provider.tokensLifetime.total)} tok · ${provider.sessionCountLifetime} sess`;
   const compactBadge = `${formatTokensCompact(provider.tokensLifetime.total)} · ${provider.sessionCountLifetime}s`;
@@ -78,7 +78,7 @@ export const ProviderCard = memo(function ProviderCard({
               showGreenSync ? 'text-[#6EE7B7]' : 'text-zinc-500'
             }`}
           >
-            {provider.syncLabel}
+            {syncLabel}
           </span>
           <ChevronRight className="h-3.5 w-3.5 text-zinc-600 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-zinc-300" />
         </div>
@@ -116,16 +116,14 @@ export const ProviderCard = memo(function ProviderCard({
               </div>
             ))}
           </div>
-        ) : isClaudeAwaitingHook ? (
+        ) : isClaudeUnread ? (
           <div className="desk-panel flex h-full flex-col items-start justify-center gap-3 rounded-xl border border-white/[0.06] bg-[#0B0B0E]/80 p-4">
             <div>
               <p className="font-mono text-sm font-semibold text-zinc-200">
-                {provider.hookStatus?.installed ? 'Auto-sync active' : 'Live sync not connected'}
+                Waiting for live limits
               </p>
               <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-                {provider.hookStatus?.installed
-                  ? 'Exact 5h & weekly bars update on your next Claude Code prompt.'
-                  : 'Uses Claude Code’s official statusLine hook, no cookies.'}
+                {provider.note}
               </p>
             </div>
             {!provider.hookStatus?.installed && (

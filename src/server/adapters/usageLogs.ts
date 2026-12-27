@@ -8,7 +8,7 @@ import { computeSparklineAndBurn, FIVE_HOURS_MS, toLocalDateKey, type LogFile } 
 const SIX_HOURS_MS = 6 * 3_600_000;
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 const INDEX_FILE = path.join(DATA_DIR, 'file_index.json');
-const INDEX_VERSION = 2;
+const INDEX_VERSION = 3;
 
 export interface UsageEvent extends TokenBreakdown {
   ts: number;
@@ -16,6 +16,7 @@ export interface UsageEvent extends TokenBreakdown {
 }
 
 export interface CodexRateLimits {
+  limit_id?: string | null;
   primary?: { used_percent?: number; window_minutes?: number; resets_at?: number | null } | null;
   secondary?: { used_percent?: number; window_minutes?: number; resets_at?: number | null } | null;
   credits?: { has_credits?: boolean; balance?: string | number | null } | null;
@@ -192,7 +193,7 @@ export function scanUsage(
   loadIndex()[provider] = current;
   if (changed || Object.keys(previous).length !== Object.keys(current).length) scheduleIndexFlush();
 
-  const { sparkline5h, burnRateTokensPerHour, oldestIn5hMs } = computeSparklineAndBurn(events5h, nowMs);
+  const { sparkline5h, burnRateTokensPerHour } = computeSparklineAndBurn(events5h, nowMs);
   const dailyHistory: DailyActivity[] = [...days]
     .map(([date, d]) => ({ date, tokens: d.tokens, sessions: d.sessions.size }))
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -206,8 +207,6 @@ export function scanUsage(
       dailyHistory,
       sparkline5h,
       burnRateTokensPerHour,
-      estimatedWindowResetsAt:
-        oldestIn5hMs === null ? null : new Date(oldestIn5hMs + FIVE_HOURS_MS).toISOString(),
     },
   };
 }

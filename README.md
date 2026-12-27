@@ -34,7 +34,7 @@ npx --yes github:myofficeyura/tokendeck --lan                  # Enable read-onl
 npx --yes github:myofficeyura/tokendeck --usb                  # Connect plugged-in Android phone over USB (adb reverse)
 npx --yes github:myofficeyura/tokendeck --tray                 # Launch native Windows system tray indicator
 npx --yes github:myofficeyura/tokendeck --check-update         # Check GitHub for a newer version
-npx --yes github:myofficeyura/tokendeck --install-claude-hook  # Link official Claude Code hook
+npx --yes github:myofficeyura/tokendeck --install-claude-hook  # Optional: instant updates from terminal sessions
 npx --yes github:myofficeyura/tokendeck --port 4000            # Custom local port
 npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open browser
 ```
@@ -45,9 +45,13 @@ npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open
 
 | Agent | Source | What Updates Automatically |
 |---|---|---|
-| **Claude Code** | Official `statusLine` stdin JSON hook (`~/.tokendeck/claude-hook.mjs`) | Exact 5h & weekly **% left**, reset timers. Newer live hook updates always override any past paste automatically. |
+| **Claude Code** | Official `claude` CLI, the same data as its `/usage` screen (no prompt sent, no quota used). Optional `statusLine` hook for instant updates while you work in a terminal | Exact 5h & weekly **% left**, reset timers, every 2 minutes, including use from the desktop app, claude.ai and other devices |
 | **Codex** | Local `~/.codex/sessions/**/*.jsonl` (`event_msg.rate_limits`) | Exact 5h & weekly **% left**, reset timers & credits |
-| **Antigravity** | Official `agy usage --json` CLI | Exact 5h & weekly **% left** for **Gemini Models** and **Claude / GPT Models** |
+| **Antigravity** | Official `agy usage --json` CLI (1.5.22 or later) | Exact 5h & weekly **% left** for **Gemini Models** and **Claude / GPT Models** |
+
+The `claude` and `agy` CLIs must be installed and signed in with the same account as your apps. tokendeck never reads your login; each CLI signs in by itself.
+
+**No guessed numbers.** When a source can't be read, the card shows how old the reading is (`Updated 3h ago`), and once that window has reset it shows `—` instead of a made-up 0%.
 
 ---
 
@@ -61,9 +65,9 @@ npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open
 - **Balanced 50/50 Split Deck** — Left half holds **Claude Code** (top, 2 bars) and **Codex** (bottom, 2 bars). Right half holds **Antigravity** (full height, 4 bars). Zero scroll on desktop, tablet, mobile landscape, and mobile portrait — with larger, easier-to-read text on phones.
 - **Burn-Rate ETA & Live Tab Indicator** — Warns when a bar is burning fast enough to hit 100% before reset (`~42m to 100%`), updates the browser tab title & icon with your lowest remaining %, and supports a native Windows system tray (`--tray`).
 - **Quiet Settings Extras** — Toggle **OLED Dim Mode** (pure black for overnight desk phones), **Sound Chime** alerts, **CSV/JSON Backup Export**, and on-demand **Check for Updates** cleanly inside Settings.
-- **Instant Local Response** — Persistent file-index caching (`~/.tokendeck/file_index.json`), non-blocking Stale-While-Revalidate updates for `agy usage --json`, `localStorage` instant paint, and live SSE push (`/api/events`) keep dashboard loads instant.
+- **Instant Local Response** — Persistent file-index caching (`~/.tokendeck/file_index.json`), non-blocking Stale-While-Revalidate updates for the `claude` and `agy` CLIs, `localStorage` instant paint, and live SSE push (`/api/events`) keep dashboard loads instant.
 - **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **time-interval pace marker** showing green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.
-- **Phone-Settings Drill-Down** — Tap any agent to slide into **Sync & Credits** (live hook, Smart Paste, plan & balance) and **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions).
+- **Phone-Settings Drill-Down** — Tap any agent to slide into **Sync & Credits** (live sync, Smart Paste, plan & balance) and **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions).
 - **1:1 Share Card** — Exports crisp `1080×1080` square PNG cards featuring **total lifetime tokens & sessions** across every agent alongside exact `% left`.
 - **Date-Aware 2x Promo Tracking** — Shows Claude's Holiday 2x Promo through Jan 3, 2027 4:00 PM PT and reverts automatically after expiry.
 - **Privacy Shield, Demo Mode & Alerts** — Toggle Privacy Shield (blur balances & paths) and Demo Mode cleanly inside Settings, and get notified before credit overflow or on resets.

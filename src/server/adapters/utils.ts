@@ -54,7 +54,7 @@ export function findJsonlFiles(root: string, depth = 0): LogFile[] {
 export function computeSparklineAndBurn(
   events: Array<{ ts: number; total: number }>,
   nowMs: number,
-): { sparkline5h: number[]; burnRateTokensPerHour: number; oldestIn5hMs: number | null } {
+): { sparkline5h: number[]; burnRateTokensPerHour: number } {
   const sparkline5h = new Array<number>(10).fill(0);
   const bucketMs = FIVE_HOURS_MS / 10;
   const windowStart = nowMs - FIVE_HOURS_MS;
@@ -77,5 +77,5 @@ export function computeSparklineAndBurn(
     burnRateTokensPerHour = Math.round(total5h / ((nowMs - oldestIn5hMs) / 3_600_000));
   }
 
-  return { sparkline5h, burnRateTokensPerHour, oldestIn5hMs };
+  return { sparkline5h, burnRateTokensPerHour };
 }

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { computeBarPacing } from '../src/shared/pacing.js';
 import { parseSmartPaste } from '../src/shared/smartPaste.js';
 import type { LocalAdapterScanResult, ProviderManualState } from '../src/shared/types.js';
+import { furthestWindow } from '../src/server/adapters/claude.js';
 import { mergeProvider } from '../src/server/services/dashboard.js';
 
 const now = new Date(2026, 11, 26, 12, 0).getTime(); // a Saturday, local time
@@ -32,18 +33,26 @@ test('pace marker, ETA and under-pace warning', () => {
 });
 
 test('live data, pasted data and expired windows merge correctly', () => {
-  const fiveHour = (used: number, resetsAt: string, updatedAt: string, manual: ProviderManualState = {}) => {
+  const fiveHour = (
+    used: number,
+    resetsAt: string,
+    updatedAt: string,
+    manual: ProviderManualState = {},
+    providerId = 'anthropic',
+  ) => {
     const scan = {
-      providerId: 'anthropic',
+      providerId,
       exactFiveHour: { usedPercent: used, resetsAt, windowMinutes: 300 },
       exactUpdatedMs: Date.parse(updatedAt),
     } as LocalAdapterScanResult;
     const settings = { warningThresholdPercent: 85 } as never;
-    return mergeProvider(scan, { version: 2, settings, manual: { anthropic: manual } }, now).fiveHour.usedPercent;
+    return mergeProvider(scan, { version: 2, settings, manual: { [providerId]: manual } }, now).fiveHour.usedPercent;
   };
   const paste = { fiveHourUsedPercent: 90, fiveHourResetsAt: inHours(2), updatedAt: inHours(-1) };
   assert.equal(fiveHour(5, inHours(3), inHours(-2)), 5);
-  assert.equal(fiveHour(5, inHours(-1), inHours(-2)), 0);
+  // Codex logs its use here, so nothing newer means nothing used; Claude can be used where no log shows it
+  assert.equal(fiveHour(5, inHours(-1), inHours(-2), {}, 'openai'), 0);
+  assert.equal(fiveHour(5, inHours(-1), inHours(-2)), null);
   assert.equal(fiveHour(5, inHours(3), inHours(-2), paste), 90);
   assert.equal(fiveHour(5, inHours(3), inHours(0), paste), 5);
   assert.equal(fiveHour(5, inHours(3), inHours(-2), { ...paste, fiveHourResetsAt: inHours(-0.5) }), 5);
@@ -64,7 +73,44 @@ test('Claude weekly keeps its reset when the winning reading has none', () => {
   assert.deepEqual(weekly({ usedPercent: 2, resetsAt: inHours(100) }), [2, inHours(100)]);
   assert.deepEqual(weekly({ usedPercent: 2, resetsAt: null }, { weeklyResetsAt: inHours(100) }), [2, inHours(100)]);
   assert.deepEqual(weekly({ usedPercent: 60, resetsAt: inHours(-10) }, paste), [2, inHours(158)]);
-  assert.deepEqual(weekly({ usedPercent: 60, resetsAt: inHours(-178) }), [0, inHours(158)]);
+  assert.deepEqual(weekly({ usedPercent: 60, resetsAt: inHours(-178) }), [null, null]);
   assert.deepEqual(weekly(null, paste), [2, null]);
   assert.deepEqual(weekly({ usedPercent: 60, resetsAt: inHours(-10) }, {}, 'openai'), [0, null]);
+});
+
+test('pasted credits use ends with its window', () => {
+  const scan = { providerId: 'anthropic', exactFiveHour: null, exactUpdatedMs: 0 } as LocalAdapterScanResult;
+  const settings = { warningThresholdPercent: 85 } as never;
+  const usingCredits = (fiveHourResetsAt: string | null) => {
+    const manual = { fiveHourUsedPercent: 100, fiveHourResetsAt, usingCreditsOverride: true, updatedAt: inHours(-3) };
+    return mergeProvider(scan, { version: 2, settings, manual: { anthropic: manual } }, now).credits.usingCredits;
+  };
+  assert.equal(usingCredits(inHours(1)), true);
+  assert.equal(usingCredits(null), true);
+  assert.equal(usingCredits(inHours(-1)), false);
+});
+
+test('a pasted reading outlives an old Antigravity one', () => {
+  const scan = {
+    providerId: 'antigravity',
+    exactFiveHour: null,
+    exactWeekly: null,
+    exactSubQuotas: [{ id: 'gemini', usedPercent: 10, resetsAt: inHours(3), weeklyUsedPercent: null, weeklyResetsAt: null }],
+    exactUpdatedMs: now - 2 * 3_600_000,
+  } as unknown as LocalAdapterScanResult;
+  const settings = { warningThresholdPercent: 85 } as never;
+  const manual = { antigravity: { subQuotas: { gemini: { usedPercent: 60, resetsAt: inHours(3) } }, updatedAt: inHours(-1) } };
+  assert.equal(mergeProvider(scan, { version: 2, settings, manual }, now).subQuotas![0].usedPercent, 60);
+});
+
+test('a newer Claude hook reading only moves the CLI reading forward', () => {
+  const window = (usedPercent: number, resetsAt: string | null) => ({ usedPercent, resetsAt, windowMinutes: 300 });
+  const used = (cli: ReturnType<typeof window> | null, hook: ReturnType<typeof window> | null) =>
+    furthestWindow(cli, hook, now)?.usedPercent;
+  assert.equal(used(window(40, inHours(2)), window(43, inHours(2.001))), 43);
+  assert.equal(used(window(40, inHours(2)), window(5, inHours(2))), 40); // an idle session's old numbers
+  assert.equal(used(window(40, inHours(-0.1)), window(2, inHours(4.9))), 2);
+  assert.equal(used(window(0, null), window(90, inHours(-1))), 0);
+  assert.equal(used(window(0, null), window(1, inHours(4.9))), 1);
+  assert.equal(used(null, window(7, inHours(1))), 7);
 });

@@ -1,4 +1,4 @@
-import type { HealthStatus } from '../../shared/types.js';
+import type { HealthStatus, ProviderView } from '../../shared/types.js';
 
 export function formatCurrency(value: number | null, masked: boolean): string {
   if (masked) return '$•••';
@@ -52,6 +52,17 @@ export function formatRelativeTime(iso: string, nowMs: number): string {
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) return `${diffHr}h ago`;
   return `${Math.floor(diffHr / 24)}d ago`;
+}
+
+const LIVE_FOR_MS = 10 * 60_000;
+
+/** Limits count as live only while recent; older ones are shown with their age instead. */
+export function getSyncStatus(provider: ProviderView, nowMs: number): { label: string; isLive: boolean } {
+  const { limitsUpdatedAt, syncLabel, syncMode } = provider;
+  if (limitsUpdatedAt && nowMs - Date.parse(limitsUpdatedAt) > LIVE_FOR_MS) {
+    return { label: `Updated ${formatRelativeTime(limitsUpdatedAt, nowMs)}`, isLive: false };
+  }
+  return { label: syncLabel, isLive: syncMode === 'auto_synced' && limitsUpdatedAt !== null };
 }
 
 const DANGER = { dot: 'bg-[#F87171]', border: 'border-[#F87171]/25' };

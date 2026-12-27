@@ -158,6 +158,6 @@ export function installClaudeHook(): { settingsPath: string; scriptPath: string;
   return {
     settingsPath: CLAUDE_SETTINGS_FILE,
     scriptPath: CLAUDE_HOOK_SCRIPT,
-    message: 'Claude Code hook installed. Exact 5h & weekly limits sync on your next Claude Code prompt.',
+    message: 'Claude Code hook installed. Limits also sync on every Claude Code prompt in a terminal.',
   };
 }

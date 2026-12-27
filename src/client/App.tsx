@@ -248,7 +248,10 @@ export default function App() {
   useEffect(() => {
     if (data?.mode !== 'live') return;
     const prev = prevStatusRef.current;
-    prevStatusRef.current = Object.fromEntries(data.providers.map((p) => [p.id, p.status]));
+    // Usage is unknown between a reset and the next reading; compare across that gap
+    prevStatusRef.current = Object.fromEntries(
+      data.providers.map((p) => [p.id, p.status === 'unknown' ? (prev[p.id] ?? p.status) : p.status]),
+    );
     if (!data.settings.alertsEnabled) return;
 
     const notify = (title: string, body: string, tone: 'warning' | 'healthy') => {

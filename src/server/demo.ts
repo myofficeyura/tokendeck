@@ -109,7 +109,8 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
       dailyHistory: claudeHist,
       activePromo: getActivePromo('anthropic', nowMs),
       hookStatus: { installed: true, lastUpdatedAt: new Date(nowMs - 2 * 60_000).toISOString() },
-      note: 'Demo showcase: official statusLine hook auto-synced; credit overflow active.',
+      limitsUpdatedAt: new Date(nowMs).toISOString(),
+      note: 'Demo showcase: limits from the official Claude Code CLI; credit overflow active.',
     },
     {
       id: 'openai',
@@ -141,6 +142,7 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
       dailyHistory: codexHist,
       activePromo: getActivePromo('openai', nowMs),
       hookStatus: null,
+      limitsUpdatedAt: new Date(nowMs).toISOString(),
       note: 'Demo showcase: auto-synced rate limits & reset timer from Codex logs.',
     },
     {
@@ -190,6 +192,7 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
       dailyHistory: agHist,
       activePromo: getActivePromo('antigravity', nowMs),
       hookStatus: null,
+      limitsUpdatedAt: new Date(nowMs).toISOString(),
       note: 'Demo showcase: exact dual sub-quotas via official `agy usage --json` CLI.',
     },
   ];
