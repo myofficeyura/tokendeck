@@ -91,11 +91,13 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
         usedPercent: 100,
         resetsAt: inMinutes(102),
         windowMinutes: 300,
+        speed: 0,
       },
       weekly: {
         usedPercent: 78,
         resetsAt: inDays(3),
         windowMinutes: 10080,
+        speed: 1.6,
       },
       credits: {
         balanceUsd: 14.2,
@@ -124,11 +126,13 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
         usedPercent: 22,
         resetsAt: inMinutes(55),
         windowMinutes: 300,
+        speed: 0.5,
       },
       weekly: {
         usedPercent: 24,
         resetsAt: inDays(1.4),
         windowMinutes: 10080,
+        speed: 0.3,
       },
       credits: {
         balanceUsd: 20,
@@ -157,11 +161,13 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
         usedPercent: 86,
         resetsAt: inMinutes(72),
         windowMinutes: 300,
+        speed: 1.7,
       },
       weekly: {
         usedPercent: 50,
         resetsAt: inDays(4),
         windowMinutes: 10080,
+        speed: 1.1,
       },
       credits: {
         balanceUsd: 10,
@@ -175,6 +181,8 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
           resetsAt: inMinutes(72),
           weeklyUsedPercent: 48,
           weeklyResetsAt: inDays(3.5),
+          speed: 1.7,
+          weeklySpeed: 0.9,
         },
         {
           id: 'claude_gpt',
@@ -183,6 +191,8 @@ export function buildDemoDashboard(settings: AppSettings): DashboardResponse {
           resetsAt: inMinutes(245),
           weeklyUsedPercent: 50,
           weeklyResetsAt: inDays(3.2),
+          speed: 0.8,
+          weeklySpeed: 1.1,
         },
       ],
       tokensLifetime: sumTokens(agHist),

@@ -26,14 +26,21 @@ export interface SubQuotaState {
   resetsAt: string | null;
   weeklyUsedPercent: number | null;
   weeklyResetsAt: string | null;
+  speed: number | null;
+  weeklySpeed: number | null;
 }
 
-export type ExactSubQuota = Omit<SubQuotaState, 'label'>;
+export type ExactSubQuota = Omit<SubQuotaState, 'label' | 'speed' | 'weeklySpeed'>;
 
 export interface QuotaWindowState {
   usedPercent: number | null;
   resetsAt: string | null;
   windowMinutes: number;
+}
+
+export interface QuotaWindowView extends QuotaWindowState {
+  /** 1 uses exactly 100% in one window; null while not known */
+  speed: number | null;
 }
 
 export interface CreditsState {
@@ -122,8 +129,8 @@ export interface ProviderView {
   syncLabel: 'Auto-Synced' | 'Local + Manual' | 'Manual';
   planLabel: string | null;
   sessionCountLifetime: number;
-  fiveHour: QuotaWindowState;
-  weekly: QuotaWindowState;
+  fiveHour: QuotaWindowView;
+  weekly: QuotaWindowView;
   credits: CreditsState;
   subQuotas: SubQuotaState[] | null;
   tokensLifetime: TokenBreakdown;

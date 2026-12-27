@@ -13,6 +13,9 @@ export interface BarPacingState {
   etaMinutesToFull: number | null;
 }
 
+/** Limits count as live only while recent */
+export const LIVE_FOR_MS = 10 * 60_000;
+
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 /** Claude's weekly limit resets at the same time every week, so any known reset gives the next one. */
@@ -27,9 +30,11 @@ export function computeBarPacing(opts: {
   resetsAt: string | null;
   windowMinutes: number;
   usingCredits?: boolean;
+  /** The measured speed; without one the ETA goes by the average so far */
+  speed?: number | null;
   nowMs?: number;
 }): BarPacingState {
-  const { usedPercent, resetsAt, windowMinutes, usingCredits = false, nowMs = Date.now() } = opts;
+  const { usedPercent, resetsAt, windowMinutes, usingCredits = false, speed = null, nowMs = Date.now() } = opts;
 
   let elapsedPercent: number | null = null;
   let remainingMinutes: number | null = null;
@@ -88,7 +93,8 @@ export function computeBarPacing(opts: {
     windowMinutes > 0
   ) {
     const elapsedMinutes = (elapsedPercent / 100) * windowMinutes;
-    const ratePctPerMin = usedPercent / Math.max(0.5, elapsedMinutes);
+    const ratePctPerMin =
+      speed === null ? usedPercent / Math.max(0.5, elapsedMinutes) : (speed * 100) / windowMinutes;
     const eta = (100 - usedPercent) / ratePctPerMin;
     if (Number.isFinite(eta) && eta > 0 && eta < remainingMinutes * 0.95) {
       etaMinutesToFull = Math.round(eta);

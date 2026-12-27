@@ -14,6 +14,7 @@ import { PROVIDER_ADAPTERS } from '../adapters/index.js';
 import { isAnyCliRefreshing, onCliSettled, refreshAllClis } from '../adapters/cliPoller.js';
 import { buildDemoDashboard } from '../demo.js';
 import { loadState } from '../store.js';
+import { addSpeeds } from './speed.js';
 
 const PROVIDER_META: Record<ProviderId, { name: string; poolTag: ProviderView['poolTag'] }> = {
   anthropic: { name: 'Claude Code', poolTag: 'Shared Pool' },
@@ -145,8 +146,9 @@ export function mergeProvider(
     syncLabel: SYNC_LABELS[syncMode],
     planLabel: planLabel ? planLabel.charAt(0).toUpperCase() + planLabel.slice(1) : null,
     sessionCountLifetime: scan.sessionCountLifetime,
-    fiveHour: { ...fiveHour, windowMinutes: scan.exactFiveHour?.windowMinutes ?? 300 },
-    weekly: { ...weekly, windowMinutes: scan.exactWeekly?.windowMinutes ?? 10080 },
+    // Speeds need earlier readings too: addSpeeds fills them in
+    fiveHour: { ...fiveHour, windowMinutes: scan.exactFiveHour?.windowMinutes ?? 300, speed: null },
+    weekly: { ...weekly, windowMinutes: scan.exactWeekly?.windowMinutes ?? 10080, speed: null },
     credits: { balanceUsd, usingCredits },
     subQuotas:
       pools?.map((pool) => ({
@@ -155,6 +157,8 @@ export function mergeProvider(
         ...pool.fiveHour,
         weeklyUsedPercent: pool.weekly.usedPercent,
         weeklyResetsAt: pool.weekly.resetsAt,
+        speed: null,
+        weeklySpeed: null,
       })) ?? null,
     tokensLifetime: scan.tokensLifetime,
     sparkline5h: scan.sparkline5h,
@@ -201,9 +205,8 @@ export function getDashboard(options: { demo?: boolean; forceScan?: boolean } = 
   if (options.forceScan) cachedScans = null;
   if (options.demo) return buildDemoDashboard(state.settings);
 
-  const providers = scanAllAdapters(state).map((scan) =>
-    mergeProvider(scan, state, Date.now()),
-  );
+  const nowMs = Date.now();
+  const providers = addSpeeds(scanAllAdapters(state).map((scan) => mergeProvider(scan, state, nowMs)), nowMs);
   return { mode: 'live', refreshing: isAnyCliRefreshing(), providers, settings: state.settings };
 }
 

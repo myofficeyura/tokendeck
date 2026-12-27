@@ -4,7 +4,6 @@ import type { DashboardResponse, ProviderId, ProviderView } from '../../shared/t
 import {
   formatShortEndDate,
   formatTokens,
-  formatTokensCompact,
   getSyncStatus,
   STATUS_COLORS,
 } from '../lib/format.js';
@@ -14,6 +13,7 @@ import { QuotaBar } from './QuotaBar.tsx';
 interface ProviderCardProps {
   provider: ProviderView;
   meterStyle: MeterStyle;
+  showTokens: boolean;
   mode: DashboardResponse['mode'];
   privacyShield: boolean;
   nowMs: number;
@@ -25,6 +25,7 @@ interface ProviderCardProps {
 export const ProviderCard = memo(function ProviderCard({
   provider,
   meterStyle,
+  showTokens,
   mode,
   privacyShield,
   nowMs,
@@ -40,7 +41,6 @@ export const ProviderCard = memo(function ProviderCard({
   const { label: syncLabel, isLive: showGreenSync } = getSyncStatus(provider, nowMs);
 
   const fullBadge = `${formatTokens(provider.tokensLifetime.total)} tok · ${provider.sessionCountLifetime} sess`;
-  const compactBadge = `${formatTokensCompact(provider.tokensLifetime.total)} · ${provider.sessionCountLifetime}s`;
 
   return (
     <div
@@ -114,6 +114,7 @@ export const ProviderCard = memo(function ProviderCard({
                     usedPercent={sub.usedPercent}
                     resetsAt={sub.resetsAt}
                     windowMinutes={300}
+                    speed={sub.speed}
                     nowMs={nowMs}
                     privacyShield={privacyShield}
                     compact
@@ -124,6 +125,7 @@ export const ProviderCard = memo(function ProviderCard({
                     usedPercent={sub.weeklyUsedPercent}
                     resetsAt={sub.weeklyResetsAt}
                     windowMinutes={10080}
+                    speed={sub.weeklySpeed}
                     nowMs={nowMs}
                     privacyShield={privacyShield}
                     compact
@@ -169,6 +171,7 @@ export const ProviderCard = memo(function ProviderCard({
               usedPercent={provider.fiveHour.usedPercent}
               resetsAt={provider.fiveHour.resetsAt}
               windowMinutes={provider.fiveHour.windowMinutes}
+              speed={provider.fiveHour.speed}
               nowMs={nowMs}
               usingCredits={provider.credits.usingCredits}
               creditsBalanceUsd={provider.credits.balanceUsd}
@@ -181,6 +184,7 @@ export const ProviderCard = memo(function ProviderCard({
               usedPercent={provider.weekly.usedPercent}
               resetsAt={provider.weekly.resetsAt}
               windowMinutes={provider.weekly.windowMinutes}
+              speed={provider.weekly.speed}
               nowMs={nowMs}
               privacyShield={privacyShield}
               compact={compactDials}
@@ -189,16 +193,17 @@ export const ProviderCard = memo(function ProviderCard({
         )}
       </div>
 
-      {/* Small screens give this row to the meters; the detail page shows the same totals */}
-      <div className="mt-2.5 hidden shrink-0 items-center justify-between gap-2 border-t border-white/6 pt-2 sm:flex lg:mt-3.5 [@media(max-height:700px)]:hidden">
-        <span className="truncate text-[10.5px] text-zinc-600 xl:text-[11.5px]">
-          {provider.poolTag}
-        </span>
-        <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] text-zinc-400 tabular-nums lg:text-[11px] xl:text-[12px]">
-          <span className="lg:hidden">{compactBadge}</span>
-          <span className="hidden lg:inline">{fullBadge}</span>
-        </span>
-      </div>
+      {showTokens && (
+        // Tucked into the card's bottom padding where height is scarce, so the meters keep their size
+        <div className="mt-1 -mb-1.5 flex shrink-0 items-center justify-between gap-2 border-white/6 leading-tight [@media(min-width:640px)_and_(min-height:701px)]:mt-3 [@media(min-width:640px)_and_(min-height:701px)]:mb-0 [@media(min-width:640px)_and_(min-height:701px)]:border-t [@media(min-width:640px)_and_(min-height:701px)]:pt-2">
+          <span className="truncate text-[10px] text-zinc-500 sm:text-[10.5px] xl:text-[11.5px]">
+            {provider.poolTag}
+          </span>
+          <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] text-zinc-400 tabular-nums lg:text-[11px] xl:text-[12px]">
+            {fullBadge}
+          </span>
+        </div>
+      )}
     </div>
   );
 });

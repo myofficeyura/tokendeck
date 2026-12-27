@@ -1,3 +1,4 @@
+import { LIVE_FOR_MS } from '../../shared/pacing.js';
 import type { HealthStatus, ProviderView } from '../../shared/types.js';
 
 export function formatCurrency(value: number | null, masked: boolean): string {
@@ -10,12 +11,6 @@ export function formatCurrency(value: number | null, masked: boolean): string {
 export function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 1 : 2)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(tokens >= 100_000 ? 0 : 1)}k`;
-  return String(tokens);
-}
-
-export function formatTokensCompact(tokens: number): string {
-  if (tokens >= 1_000_000) return `${Math.round(tokens / 1_000_000)}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
   return String(tokens);
 }
 
@@ -54,9 +49,7 @@ export function formatRelativeTime(iso: string, nowMs: number): string {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
-const LIVE_FOR_MS = 10 * 60_000;
-
-/** Limits count as live only while recent; older ones are shown with their age instead. */
+/** Limits that are no longer live are shown with their age instead. */
 export function getSyncStatus(provider: ProviderView, nowMs: number): { label: string; isLive: boolean } {
   const { limitsUpdatedAt, syncLabel, syncMode } = provider;
   if (limitsUpdatedAt && nowMs - Date.parse(limitsUpdatedAt) > LIVE_FOR_MS) {

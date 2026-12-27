@@ -1,11 +1,13 @@
 import type { PaceColor } from '../../shared/pacing.js';
 
-export type MeterStyle = 'bars' | 'gauge';
+export type MeterStyle = 'gauge' | 'bars';
 
 interface MeterProps {
   usedPercent: number | null;
   /** How much of the time window has passed: the white mark, in both styles */
   timePercent: number | null;
+  /** 1 uses exactly 100% in one window: the needle, or how far the light part of a bar reaches */
+  speed: number | null;
   paceColor: PaceColor;
   className: string;
 }
@@ -17,12 +19,18 @@ const PACE_COLORS: Record<PaceColor, string> = {
   neutral: 'text-zinc-500',
 };
 
-export function BarMeter({ usedPercent, timePercent, paceColor, className }: MeterProps) {
+export function BarMeter({ usedPercent, timePercent, speed, paceColor, className }: MeterProps) {
+  // Where usage ends up at the reset if this speed goes on
+  const forecast = (usedPercent ?? 0) + (speed ?? 0) * (100 - (timePercent ?? 100));
   return (
     <div className={`relative ${PACE_COLORS[paceColor]} ${className}`}>
-      <div className="absolute inset-0 overflow-hidden rounded-lg bg-white/[0.09] [@media(max-height:520px)]:rounded-[5px]">
+      <div className="absolute inset-0 overflow-hidden rounded-lg bg-white/[0.09]">
         <div
-          className="h-full rounded-r-[4px] bg-current transition-[width] duration-300"
+          className="absolute inset-y-0 left-0 bg-current opacity-30 transition-[width] duration-300"
+          style={{ width: `${Math.min(100, forecast)}%` }}
+        />
+        <div
+          className="absolute inset-y-0 left-0 rounded-r-[4px] bg-current transition-[width] duration-300"
           style={{ width: `${usedPercent ? Math.max(1.5, usedPercent) : 0}%` }}
         />
       </div>
@@ -38,28 +46,23 @@ export function BarMeter({ usedPercent, timePercent, paceColor, className }: Met
 
 // The dial is centred on 0,0 and sweeps 240 degrees, from 8 o'clock (0%) to 4 o'clock (100%)
 const ARC = 'M -77.94 45 A 90 90 0 1 1 77.94 45';
-const TICKS = Array.from({ length: 11 }, (_, i) => i * 10);
 const turnTo = (percent: number) => `rotate(${percent * 2.4 - 120}deg)`;
+// The needle has a scale of its own on the same sweep: 0 to 2, so the normal speed points straight up
+const SPEED_TICKS = Array.from({ length: 9 }, (_, i) => i / 4);
+const speedToPercent = (speed: number) => Math.min(100, speed * 50);
 
-export function GaugeMeter({ usedPercent, timePercent, paceColor, className }: MeterProps) {
+export function GaugeMeter({ usedPercent, timePercent, speed, paceColor, className }: MeterProps) {
   return (
     <svg
       viewBox="-106 -106 212 172"
       role="img"
-      aria-label={usedPercent === null ? 'Usage unknown' : `${usedPercent}% used`}
+      aria-label={
+        (usedPercent === null ? 'Usage unknown' : `${usedPercent}% used`) +
+        (speed === null ? '' : `, speed ${speed.toFixed(1)}`)
+      }
       className={`${PACE_COLORS[paceColor]} ${className}`}
     >
       <path d={ARC} fill="none" strokeWidth={22} className="stroke-white/[0.09]" />
-      {TICKS.map((percent) => (
-        <line
-          key={percent}
-          y1={-74}
-          y2={percent % 50 === 0 ? -62 : -68}
-          strokeWidth={percent % 50 === 0 ? 3 : 2}
-          className="stroke-zinc-600"
-          style={{ transform: turnTo(percent) }}
-        />
-      ))}
       <path
         d={ARC}
         fill="none"
@@ -75,15 +78,24 @@ export function GaugeMeter({ usedPercent, timePercent, paceColor, className }: M
           <line y1={-105} y2={-75} strokeWidth={4.5} className="stroke-zinc-50" />
         </g>
       )}
-      {usedPercent !== null && (
+      {SPEED_TICKS.map((tick) => (
+        <line
+          key={tick}
+          y1={-73}
+          y2={tick % 1 === 0 ? -61 : -66}
+          strokeWidth={tick % 1 === 0 ? 3.5 : 2.5}
+          className={tick >= 1.5 ? 'stroke-[#F87171]' : 'stroke-zinc-500'}
+          style={{ transform: turnTo(speedToPercent(tick)) }}
+        />
+      ))}
+      {speed !== null && (
         <path
-          d="M -5 0 L -1.5 -80 L 1.5 -80 L 5 0 Z"
-          fill="currentColor"
-          className="transition-transform duration-300"
-          style={{ transform: turnTo(usedPercent) }}
+          d="M -5 0 L -1.5 -70 L 1.5 -70 L 5 0 Z"
+          className="fill-zinc-50 transition-transform duration-300"
+          style={{ transform: turnTo(speedToPercent(speed)) }}
         />
       )}
-      <circle r={9} fill="currentColor" />
+      <circle r={9} className={speed === null ? 'fill-zinc-600' : 'fill-zinc-50'} />
       <circle r={3.5} className="fill-[#0B0B0E]" />
       <text
         y={61}

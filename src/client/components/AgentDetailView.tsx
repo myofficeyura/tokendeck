@@ -490,6 +490,7 @@ export function AgentDetailView({
                     usedPercent={sub.usedPercent}
                     resetsAt={sub.resetsAt}
                     windowMinutes={300}
+                    speed={sub.speed}
                     nowMs={nowMs}
                     privacyShield={privacyShield}
                   />
@@ -499,6 +500,7 @@ export function AgentDetailView({
                     usedPercent={sub.weeklyUsedPercent}
                     resetsAt={sub.weeklyResetsAt}
                     windowMinutes={10080}
+                    speed={sub.weeklySpeed}
                     nowMs={nowMs}
                     privacyShield={privacyShield}
                   />
@@ -514,6 +516,7 @@ export function AgentDetailView({
               usedPercent={provider.fiveHour.usedPercent}
               resetsAt={provider.fiveHour.resetsAt}
               windowMinutes={provider.fiveHour.windowMinutes}
+              speed={provider.fiveHour.speed}
               nowMs={nowMs}
               usingCredits={provider.credits.usingCredits}
               creditsBalanceUsd={provider.credits.balanceUsd}
@@ -525,6 +528,7 @@ export function AgentDetailView({
               usedPercent={provider.weekly.usedPercent}
               resetsAt={provider.weekly.resetsAt}
               windowMinutes={provider.weekly.windowMinutes}
+              speed={provider.weekly.speed}
               nowMs={nowMs}
               privacyShield={privacyShield}
             />

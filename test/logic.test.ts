@@ -5,6 +5,7 @@ import { parseSmartPaste } from '../src/shared/smartPaste.js';
 import type { LocalAdapterScanResult, ProviderManualState } from '../src/shared/types.js';
 import { furthestWindow } from '../src/server/adapters/claude.js';
 import { mergeProvider } from '../src/server/services/dashboard.js';
+import { addReading, measureSpeed } from '../src/server/services/speed.js';
 
 const now = new Date(2026, 11, 26, 12, 0).getTime(); // a Saturday, local time
 const inHours = (h: number) => new Date(now + h * 3_600_000).toISOString();
@@ -113,4 +114,28 @@ test('a newer Claude hook reading only moves the CLI reading forward', () => {
   assert.equal(used(window(0, null), window(90, inHours(-1))), 0);
   assert.equal(used(window(0, null), window(1, inHours(4.9))), 1);
   assert.equal(used(null, window(7, inHours(1))), 7);
+});
+
+test('speed is how fast the limit went lately: 1 uses exactly 100% in one window', () => {
+  const start = now;
+  let readings: Array<[number, number]> = [];
+  const speedAt = (minute: number, percent: number, windowMinutes = 300) => {
+    readings = addReading(readings, [start + minute * 60_000, percent], start);
+    return Number(measureSpeed(readings, start, windowMinutes).toFixed(3));
+  };
+  assert.equal(speedAt(30, 10), 1); // 10% in the first 30 minutes of 5 hours, nothing known in between
+  assert.equal(speedAt(35, 20), 3.5); // The last 10 minutes used 11.67%, and 3.33% is the normal speed
+  assert.equal(speedAt(38, 20), 3.2); // Slowing down as the pause grows
+  assert.equal(speedAt(45, 20), 0);
+  assert.equal(speedAt(105, 20), 0);
+  assert.equal(readings.length, 3); // A pause keeps only its first and last reading
+  assert.equal(speedAt(165, 40), 1); // After a gap: the average since the last reading
+
+  // A weekly limit is measured over a day: 20% on the second day is 1.4 times the even seventh
+  readings = [];
+  speedAt(1440, 5, 10080);
+  assert.equal(speedAt(2880, 25, 10080), 1.4);
+
+  // Readings of an earlier window do not count
+  assert.deepEqual(addReading([[now - 1, 80], [now + 1, 90]], [now + 2, 3], now), [[now + 2, 3]]);
 });

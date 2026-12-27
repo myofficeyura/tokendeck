@@ -24,9 +24,10 @@ import { ExportCardModal } from './components/ExportCardModal.tsx';
 import { PhoneConnectModal } from './components/PhoneConnectModal.tsx';
 
 // Bump the version whenever DashboardResponse changes shape
-const LIVE_CACHE_KEY = 'tokendeck_live_cache_v28';
+const LIVE_CACHE_KEY = 'tokendeck_live_cache_v210';
 const OLED_DIM_KEY = 'tokendeck_oled_dim';
 const METER_STYLE_KEY = 'tokendeck_meter_style';
+const SHOW_TOKENS_KEY = 'tokendeck_show_tokens';
 
 const params = new URLSearchParams(window.location.search);
 const isDeskParam = params.get('desk') === '1';
@@ -95,8 +96,9 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [oledDim, setOledDim] = useState(() => readStorage(OLED_DIM_KEY) === 'true');
   const [meterStyle, setMeterStyle] = useState<MeterStyle>(() =>
-    readStorage(METER_STYLE_KEY) === 'gauge' ? 'gauge' : 'bars',
+    readStorage(METER_STYLE_KEY) === 'bars' ? 'bars' : 'gauge',
   );
+  const [showTokens, setShowTokens] = useState(() => readStorage(SHOW_TOKENS_KEY) === 'true');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [dialog, setDialog] = useState<'settings' | 'palette' | 'share' | 'phone' | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -190,6 +192,7 @@ export default function App() {
   }, [oledDim]);
 
   useEffect(() => writeStorage(METER_STYLE_KEY, meterStyle), [meterStyle]);
+  useEffect(() => writeStorage(SHOW_TOKENS_KEY, String(showTokens)), [showTokens]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -371,6 +374,7 @@ export default function App() {
         <ProviderCard
           provider={provider}
           meterStyle={meterStyle}
+          showTokens={showTokens}
           mode={data.mode}
           privacyShield={settings.privacyShield}
           nowMs={nowMs}
@@ -450,11 +454,13 @@ export default function App() {
         <SettingsDrawer
           data={data}
           meterStyle={meterStyle}
+          showTokens={showTokens}
           oledDim={oledDim}
           onClose={closeDialog}
           onToggleDemo={toggleDemo}
           onTogglePrivacy={togglePrivacy}
           onMeterStyleChange={setMeterStyle}
+          onToggleTokens={() => setShowTokens((on) => !on)}
           onToggleOledDim={() => setOledDim((on) => !on)}
           onSaveSettings={handleSaveSettings}
           onTestAlert={() =>

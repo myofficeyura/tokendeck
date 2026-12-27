@@ -72,6 +72,7 @@ test('Claude shows what /usage shows, not a guess from local logs or an old hook
   let claude = view('anthropic');
   assert.deepEqual([claude.fiveHour.usedPercent, claude.fiveHour.resetsAt], [null, null]);
   assert.equal(claude.weekly.usedPercent, 20);
+  assert.equal(claude.weekly.speed, null); // Read 400 minutes ago: no speed to show for now
   assert.equal(claude.limitsUpdatedAt, inMinutes(-400));
 
   write(path.join(home, 'claude.json'), {
@@ -83,6 +84,10 @@ test('Claude shows what /usage shows, not a guess from local logs or an old hook
   assert.deepEqual([claude.fiveHour.usedPercent, claude.fiveHour.resetsAt], [1, inMinutes(51)]);
   assert.deepEqual([claude.weekly.usedPercent, claude.weekly.resetsAt], [23, inMinutes(4000)]);
   assert.ok(Date.parse(claude.limitsUpdatedAt!) >= now);
+  // 1% over the 4h09m since the window began is next to nothing. The hook read 20% of this week 400 minutes ago,
+  // which leaves 6.7% for the last 24 hours, and 14.3% is the normal speed
+  assert.ok(claude.fiveHour.speed! > 0 && claude.fiveHour.speed! < 0.05);
+  assert.ok(Math.abs(claude.weekly.speed! - 0.47) < 0.01);
 
   // The last good answer survives a failure, with its real age: when the CLI repeats it, or says nothing
   for (const fail of [() => {}, () => fs.rmSync(path.join(home, 'claude.json'))]) {
@@ -111,6 +116,7 @@ test('Antigravity reads both model groups from agy', async () => {
   assert.deepEqual([gemini.weeklyUsedPercent, gemini.weeklyResetsAt], [25, inMinutes(5000)]);
   // An unused limit is exactly 0%, even though agy gives it the Unix epoch as its reset
   assert.deepEqual([claudeGpt.usedPercent, claudeGpt.resetsAt], [0, null]);
+  assert.equal(claudeGpt.speed, 0);
   assert.deepEqual([claudeGpt.weeklyUsedPercent, claudeGpt.weeklyResetsAt], [0, null]);
 });
 

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  Coins,
   Database,
   Download,
   Eye,
@@ -36,49 +37,72 @@ const PAGE_TITLES = {
 };
 
 const MENU_ROWS = [
-  { page: 'appearance', icon: Palette, hint: 'Bars or gauges, OLED dim' },
+  { page: 'appearance', icon: Palette, hint: 'Tokenmeter or bars, token totals, OLED dim' },
   { page: 'alerts', icon: Bell, hint: 'Notifications & sound chime' },
   { page: 'paths', icon: FolderCheck, hint: 'Inspect or override folders' },
   { page: 'data', icon: Database, hint: 'Backup CSV/JSON & check version' },
 ] as const;
 
 const METER_STYLES = [
+  { id: 'gauge', name: 'Tokenmeter', Meter: GaugeMeter, size: 'h-20 w-full' },
   { id: 'bars', name: 'Bold bars', Meter: BarMeter, size: 'h-8 w-full' },
-  { id: 'gauge', name: 'Gauge', Meter: GaugeMeter, size: 'h-20 w-full' },
 ] as const;
 
 interface SettingsDrawerProps {
   data: DashboardResponse;
   meterStyle: MeterStyle;
+  showTokens: boolean;
   oledDim: boolean;
   onClose: () => void;
   onToggleDemo: () => void;
   onTogglePrivacy: () => void;
   onMeterStyleChange: (style: MeterStyle) => void;
+  onToggleTokens: () => void;
   onToggleOledDim: () => void;
   /** Resolves to whether the save worked */
   onSaveSettings: (patch: Partial<AppSettings>) => Promise<boolean>;
   onTestAlert: () => void;
 }
 
-function ToggleSwitch({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
+function ToggleRow({
+  icon,
+  title,
+  hint,
+  checked,
+  onChange,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={onChange}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-        checked ? 'bg-[#34D399]' : 'bg-zinc-700'
-      }`}
-    >
-      <span
-        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#09090B] transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
+    <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+      <div className="flex items-center gap-3">
+        {icon}
+        <div>
+          <p className="text-sm font-medium text-zinc-100">{title}</p>
+          <p className="text-xs text-zinc-500">{hint}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={`Toggle ${title}`}
+        onClick={onChange}
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+          checked ? 'bg-[#34D399]' : 'bg-zinc-700'
         }`}
-      />
-    </button>
+      >
+        <span
+          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#09090B] transition-transform ${
+            checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
+          }`}
+        />
+      </button>
+    </div>
   );
 }
 
@@ -101,11 +125,13 @@ function askNotificationPermission() {
 export function SettingsDrawer({
   data,
   meterStyle,
+  showTokens,
   oledDim,
   onClose,
   onToggleDemo,
   onTogglePrivacy,
   onMeterStyleChange,
+  onToggleTokens,
   onToggleOledDim,
   onSaveSettings,
   onTestAlert,
@@ -229,41 +255,26 @@ export function SettingsDrawer({
           {page === 'menu' && (
             <div className="view-slide-back space-y-3.5">
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
-                <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                  <div className="flex items-center gap-3">
-                    {privacyShield ? (
+                <ToggleRow
+                  icon={
+                    privacyShield ? (
                       <EyeOff className="h-4 w-4 text-[#FBBF24]" />
                     ) : (
                       <Eye className="h-4 w-4 text-zinc-300" />
-                    )}
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">Privacy Shield</p>
-                      <p className="text-xs text-zinc-500">Blur balances &amp; local paths</p>
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={privacyShield}
-                    onChange={onTogglePrivacy}
-                    label="Toggle Privacy Shield"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                  <div className="flex items-center gap-3">
-                    <Sparkles
-                      className={`h-4 w-4 ${mode === 'demo' ? 'text-[#34D399]' : 'text-zinc-300'}`}
-                    />
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">Demo Mode</p>
-                      <p className="text-xs text-zinc-500">Preview with sample quota data</p>
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={mode === 'demo'}
-                    onChange={onToggleDemo}
-                    label="Toggle Demo Mode"
-                  />
-                </div>
+                    )
+                  }
+                  title="Privacy Shield"
+                  hint="Blur balances & local paths"
+                  checked={privacyShield}
+                  onChange={onTogglePrivacy}
+                />
+                <ToggleRow
+                  icon={<Sparkles className={`h-4 w-4 ${mode === 'demo' ? 'text-[#34D399]' : 'text-zinc-300'}`} />}
+                  title="Demo Mode"
+                  hint="Preview with sample quota data"
+                  checked={mode === 'demo'}
+                  onChange={onToggleDemo}
+                />
               </div>
 
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
@@ -302,7 +313,7 @@ export function SettingsDrawer({
                       className="flex cursor-pointer flex-col rounded-xl border border-white/10 bg-[#0B0B0E] p-3 hover:border-white/25 has-checked:border-[#34D399] has-focus-visible:ring-2 has-focus-visible:ring-zinc-300"
                     >
                       <span className="flex h-20 items-center" aria-hidden="true">
-                        <Meter usedPercent={40} timePercent={65} paceColor="healthy" className={size} />
+                        <Meter usedPercent={40} timePercent={65} speed={1.2} paceColor="healthy" className={size} />
                       </span>
                       <span className="mt-2.5 flex items-center gap-2 text-xs font-medium text-zinc-100">
                         <input
@@ -317,27 +328,40 @@ export function SettingsDrawer({
                     </label>
                   ))}
                 </div>
-                <p className="mt-3 text-xs leading-relaxed text-zinc-500">
-                  The color is what you have used. The white mark is how much of the time has passed.
-                  Color past the mark means you are using it faster than the time runs.
+                <ul className="mt-3 space-y-1.5 text-xs leading-relaxed text-zinc-400">
+                  <li>
+                    <span className="text-zinc-100">Color</span> is how much you have used.
+                  </li>
+                  <li>
+                    <span className="text-zinc-100">White mark</span> is how much of the time has passed.
+                  </li>
+                  <li>
+                    <span className="text-zinc-100">{meterStyle === 'gauge' ? 'Needle' : 'Light part'}</span>{' '}
+                    {meterStyle === 'gauge'
+                      ? 'is your speed. Straight up (1×) uses up the limit right at the reset, further right is too fast.'
+                      : 'is your speed: where you end up at the reset if you keep going like this.'}
+                  </li>
+                </ul>
+                <p className="mt-2 text-xs leading-relaxed text-zinc-500">
+                  Speed covers the last 10 minutes for 5-hour limits and the last 24 hours for weekly ones.
                 </p>
               </fieldset>
 
-              <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114]">
-                <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                  <div className="flex items-center gap-3">
-                    <Moon className={`h-4 w-4 ${oledDim ? 'text-[#34D399]' : 'text-zinc-300'}`} />
-                    <div>
-                      <p className="text-sm font-medium text-zinc-100">OLED Dim Mode</p>
-                      <p className="text-xs text-zinc-500">Pure black for overnight desk phones</p>
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={oledDim}
-                    onChange={onToggleOledDim}
-                    label="Toggle OLED Dim Mode"
-                  />
-                </div>
+              <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111114] divide-y divide-white/8">
+                <ToggleRow
+                  icon={<Coins className={`h-4 w-4 ${showTokens ? 'text-[#34D399]' : 'text-zinc-300'}`} />}
+                  title="Show Token Usage"
+                  hint="Total tokens & sessions on each card"
+                  checked={showTokens}
+                  onChange={onToggleTokens}
+                />
+                <ToggleRow
+                  icon={<Moon className={`h-4 w-4 ${oledDim ? 'text-[#34D399]' : 'text-zinc-300'}`} />}
+                  title="OLED Dim Mode"
+                  hint="Pure black for overnight desk phones"
+                  checked={oledDim}
+                  onChange={onToggleOledDim}
+                />
               </div>
             </div>
           )}
