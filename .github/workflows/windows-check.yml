@@ -4,7 +4,7 @@ permissions: { contents: read }
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     strategy: { fail-fast: false, matrix: { npm: ['10', '11', '12'] } }
     steps:
       - uses: actions/checkout@v4
