@@ -23,23 +23,36 @@
 
 ## Quickstart (One Command)
 
+**Windows, with a desktop icon and tray:**
+
 ```bash
-npx --yes github:myofficeyura/tokendeck
+npx --yes --allow-git=all github:myofficeyura/tokendeck --install
 ```
 
-Starts a local server bound strictly to `127.0.0.1:3847` and opens `http://localhost:3847` automatically.
+Installs into `~/.tokendeck/app`, stops any older tokendeck that is still running, and replaces its desktop, Start menu and autostart entries (old shortcuts go to the Recycle Bin). Needs [Node.js](https://nodejs.org) 20+ and [Git](https://git-scm.com).
 
-Optional flags:
+**Any system, without installing:**
 
 ```bash
-npx --yes github:myofficeyura/tokendeck --demo                 # Preview showcase data
-npx --yes github:myofficeyura/tokendeck --lan                  # Enable read-only Wi-Fi QR access for a second phone
-npx --yes github:myofficeyura/tokendeck --usb                  # Connect plugged-in Android phone over USB (adb reverse)
-npx --yes github:myofficeyura/tokendeck --tray                 # Launch native Windows system tray indicator
-npx --yes github:myofficeyura/tokendeck --check-update         # Check GitHub for a newer version
-npx --yes github:myofficeyura/tokendeck --install-claude-hook  # Optional: instant updates from terminal sessions
-npx --yes github:myofficeyura/tokendeck --port 4000            # Custom local port
-npx --yes github:myofficeyura/tokendeck --no-open              # Don't auto-open browser
+npx --yes --allow-git=all github:myofficeyura/tokendeck
+```
+
+Starts a local server bound strictly to `127.0.0.1:3847` and opens `http://localhost:3847` automatically. `--allow-git=all` is what npm 12 needs to run a package from GitHub.
+
+**Updating:** Settings → Data & Updates → **Check for Updates** → **Download & Restart**.
+
+Optional flags, added at the end of the second command:
+
+```text
+--demo                 Preview showcase data
+--lan                  Enable read-only Wi-Fi QR access for a second phone
+--usb                  Connect plugged-in Android phone over USB (adb reverse)
+--tray                 Launch native Windows system tray indicator
+--background           Keep running without a terminal window
+--check-update         Check GitHub for a newer version
+--install-claude-hook  Optional: instant updates from terminal sessions
+--port 4000            Custom local port
+--no-open              Don't auto-open browser
 ```
 
 ---
@@ -69,7 +82,7 @@ The `claude` and `agy` CLIs must be installed and signed in with the same accoun
 - **Burn-Rate ETA & Live Tab Indicator** — Warns when a bar is burning fast enough to hit 100% before reset (`~42m to 100%`), updates the browser tab title & icon with your lowest remaining %, and supports a native Windows system tray (`--tray`).
 - **Tokenmeter: Usage, Time and Speed in One Dial** — The colored arc is how much you have used, the white mark is how much of the time has passed, and the **needle is how fast you are using it right now**. Straight up (`1×`) uses up the limit exactly at the reset; further right is too fast. Speed is measured over the last 10 minutes for 5-hour limits and the last 24 hours for weekly ones, and the needle disappears when no fresh reading is known.
 - **Appearance Settings** — Switch between the tokenmeter and bold bars (where a lighter part shows where you end up at the reset at your current speed), show lifetime **token usage** on each card (off by default), or turn on **OLED Dim Mode**. Each device remembers its own choice.
-- **Quiet Settings Extras** — **Sound Chime** alerts, **CSV/JSON Backup Export**, and on-demand **Check for Updates** cleanly inside Settings.
+- **Quiet Settings Extras** — **Sound Chime** alerts, **CSV/JSON Backup Export**, and on-demand **Check for Updates** with one-click download and restart, cleanly inside Settings.
 - **Instant Local Response** — Persistent file-index caching (`~/.tokendeck/file_index.json`), non-blocking Stale-While-Revalidate updates for the `claude` and `agy` CLIs, `localStorage` instant paint, and live SSE push (`/api/events`) keep dashboard loads instant.
 - **Dual 5-Hour & Weekly Bars (8 Total)** — Claude Code (2 bars), Codex (2 bars), and Antigravity (4 bars: Gemini 5h/weekly + Claude/GPT 5h/weekly), each with a **white time mark** showing how much of the window has passed, and colored green (safe), amber (near/slightly ahead of time), or red (far ahead of time) — plus a red countdown alert when your current average pace won't finish remaining quota before reset.
 - **Phone-Settings Drill-Down** — Tap any agent to slide into **Sync & Credits** (live sync, Smart Paste, plan & balance) and **Activity & Tokens** (`7D` · `30D` · `Lifetime` · `Custom` date range with daily tokens & sessions).

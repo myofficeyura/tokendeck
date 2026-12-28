@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 
@@ -12,6 +13,8 @@ let usb = false;
 let tray = false;
 let checkUpdateOnly = false;
 let installHookOnly = false;
+let install = false;
+let background = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
@@ -28,6 +31,8 @@ Options:
   --lan                  Enable read-only Wi-Fi access for a second phone
   --usb                  Connect plugged-in Android phone over USB (adb reverse)
   --tray                 Launch native Windows system tray indicator
+  --install              Windows: install to ~/.tokendeck/app with a desktop icon, replacing older copies
+  --background           Keep running without a terminal window
   --check-update         Check GitHub for a newer version and exit
   --no-open              Do not open the browser automatically
   --install-claude-hook  Install the official Claude Code statusLine hook and exit
@@ -58,6 +63,10 @@ Options:
     checkUpdateOnly = true;
   } else if (arg === '--install-claude-hook') {
     installHookOnly = true;
+  } else if (arg === '--install') {
+    install = true;
+  } else if (arg === '--background') {
+    background = true;
   }
 }
 
@@ -80,6 +89,31 @@ if (installHookOnly) {
   }
 }
 
+const { installLatest, replaceOldCopies, startInBackground } = await import('../dist/server/desktop.js');
+
+if (install) {
+  if (process.platform !== 'win32') {
+    console.error('\n  --install is Windows-only right now.\n');
+    process.exit(1);
+  }
+  try {
+    console.log('\n  Downloading the newest tokendeck (about a minute)...');
+    await installLatest();
+    replaceOldCopies();
+    startInBackground(['--tray']);
+    console.log('\n  Done. tokendeck is in the tray and on your desktop.\n');
+    process.exit(0);
+  } catch (err) {
+    console.error(`\n  ${err instanceof Error ? err.message : err}\n`);
+    process.exit(1);
+  }
+}
+
+if (background) {
+  startInBackground(args.filter((arg) => arg !== '--background'), fileURLToPath(import.meta.url));
+  process.exit(0);
+}
+
 function launchBrowser(targetUrl) {
   const [cmd, args] =
     process.platform === 'win32'
@@ -97,7 +131,7 @@ if (checkUpdateOnly) {
   const res = await checkForUpdates();
   if (res.updateAvailable) {
     console.log(`\n  Update available: v${res.currentVersion} -> v${res.latestVersion}`);
-    console.log(`  Run: npx --yes github:myofficeyura/tokendeck\n`);
+    console.log('  Open Settings > Data & Updates in tokendeck to download it.\n');
   } else if (res.error) {
     console.log(`\n  Could not check updates: ${res.error}\n`);
   } else {
@@ -113,6 +147,11 @@ try {
     serveClient: true,
     lan,
     usb,
+    onUpdated: () =>
+      stop(() => {
+        startInBackground(openBrowser ? [...args, '--no-open'] : args);
+        process.exit(0);
+      }),
   });
   const finalUrl = demo ? `${url}/?demo=true` : url;
   console.log(`\n  tokendeck running at ${finalUrl}`);
@@ -124,12 +163,15 @@ try {
     console.log(`  Phone USB: ${usbMessage}`);
   }
 
-  let trayStop = () => {};
+  const stop = (then) => {
+    server.close(then);
+    server.closeAllConnections();
+  };
+  const shutdown = () => stop(() => process.exit(0));
+
   if (tray) {
     const { launchSystemTray } = await import('../dist/server/tray.js');
-    const t = launchSystemTray(port);
-    console.log(`  Tray: ${t.message}`);
-    trayStop = t.stop;
+    console.log(`  Tray: ${launchSystemTray(port, shutdown)}`);
   }
   console.log('');
 
@@ -137,14 +179,21 @@ try {
     launchBrowser(finalUrl);
   }
 
-  const shutdown = () => {
-    trayStop();
-    server.close(() => process.exit(0));
-    server.closeAllConnections();
-  };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 } catch (err) {
+  const url = `http://localhost:${port}`;
+  const isRunning =
+    err?.code === 'EADDRINUSE' &&
+    (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(3000) })
+      .then((res) => res.json())
+      .then((health) => health.localOnly === true)
+      .catch(() => false));
+  if (isRunning) {
+    console.log(`\n  tokendeck is already running at ${url}\n`);
+    if (openBrowser) launchBrowser(url);
+    process.exit(0);
+  }
   console.error('Failed to start tokendeck:', err instanceof Error ? err.message : err);
   process.exit(1);
 }

@@ -133,3 +133,37 @@ test('Codex ignores the separate limit of a single model', () => {
   );
   assert.equal(view('openai').fiveHour.usedPercent, 42);
 });
+
+test('Download installs the newest version, then restarts, and a failed download changes nothing', async () => {
+  // Stands in for npm: refuses until ok.txt exists, then writes a built tokendeck where npm would
+  installCli(
+    'npm',
+    `import fs from 'node:fs';
+if (!process.argv.includes('github:myofficeyura/tokendeck') || !fs.existsSync(${JSON.stringify(path.join(home, 'ok.txt'))})) {
+  console.error('npm error code ENOTFOUND');
+  process.exit(1);
+}
+fs.mkdirSync('node_modules/tokendeck/dist/server', { recursive: true });
+fs.writeFileSync('node_modules/tokendeck/dist/server/index.js', '');`,
+  );
+  const { startServer } = await import('../src/server/index.js');
+  let restarts = 0;
+  const { server } = await startServer({ port: 38470, onUpdated: () => restarts++ });
+  const update = (headers = {}) => fetch('http://127.0.0.1:38470/api/update', { method: 'POST', headers });
+  try {
+    assert.equal((await update({ origin: 'http://evil.example' })).status, 403);
+
+    const failed = await update();
+    assert.equal(failed.status, 500);
+    assert.match(((await failed.json()) as { error: string }).error, /ENOTFOUND/);
+    assert.equal(restarts, 0);
+
+    write(path.join(home, 'ok.txt'), '');
+    assert.equal((await update()).status, 200);
+    assert.ok(fs.existsSync(path.join(dataDir, 'app/node_modules/tokendeck/dist/server/index.js')));
+    assert.equal(restarts, 1);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});

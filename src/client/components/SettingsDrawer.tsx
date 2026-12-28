@@ -23,7 +23,7 @@ import type {
   LocalPathInfo,
   UpdateCheckResult,
 } from '../../shared/types.js';
-import { checkForUpdate, fetchLocalPaths } from '../lib/api.js';
+import { checkForUpdate, fetchLocalPaths, installUpdate } from '../lib/api.js';
 import { playQuotaChime } from '../lib/sound.js';
 import { useDialogFocus } from '../lib/useDialogFocus.js';
 import { BarMeter, GaugeMeter, type MeterStyle } from './Meters.tsx';
@@ -146,6 +146,7 @@ export function SettingsDrawer({
   const [pathsInfo, setPathsInfo] = useState<LocalPathInfo[]>([]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<Partial<UpdateCheckResult> | null>(null);
+  const [updating, setUpdating] = useState(false);
   const [saving, setSaving] = useState(false);
   const dialogRef = useDialogFocus();
 
@@ -214,6 +215,18 @@ export function SettingsDrawer({
       setUpdateResult({ error: (err as Error).message });
     }
     setCheckingUpdate(false);
+  };
+
+  const handleInstallUpdate = async () => {
+    setUpdating(true);
+    setUpdateResult({ ...updateResult, error: undefined });
+    try {
+      await installUpdate(updateResult!.currentVersion!);
+      location.reload();
+    } catch (err) {
+      setUpdateResult({ ...updateResult, error: (err as Error).message });
+      setUpdating(false);
+    }
   };
 
   return (
@@ -491,7 +504,7 @@ export function SettingsDrawer({
                 <p className="text-xs font-semibold text-zinc-200">Updates</p>
                 <button
                   type="button"
-                  disabled={checkingUpdate}
+                  disabled={checkingUpdate || updating}
                   onClick={handleCheckUpdate}
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-100 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-60"
                 >
@@ -500,20 +513,36 @@ export function SettingsDrawer({
                 </button>
                 {updateResult && (
                   <p
-                    className={`rounded-xl border px-3 py-2 font-mono text-[11px] ${
-                      updateResult.updateAvailable
-                        ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
-                        : updateResult.error
-                          ? 'border-[#FBBF24]/30 bg-[#FBBF24]/10 text-[#FDE68A]'
+                    role="status"
+                    className={`rounded-xl border px-3 py-2 font-mono text-[11px] break-words ${
+                      updateResult.error
+                        ? 'border-[#FBBF24]/30 bg-[#FBBF24]/10 text-[#FDE68A]'
+                        : updateResult.updateAvailable
+                          ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
                           : 'border-white/10 bg-[#09090B] text-zinc-300'
                     }`}
                   >
-                    {updateResult.updateAvailable
-                      ? `Update available: v${updateResult.currentVersion} → v${updateResult.latestVersion}`
-                      : updateResult.error
-                        ? updateResult.error
+                    {updateResult.error
+                      ? updateResult.error
+                      : updateResult.updateAvailable
+                        ? `Update available: v${updateResult.currentVersion} → v${updateResult.latestVersion}`
                         : `Up to date (v${updateResult.currentVersion})`}
                   </p>
+                )}
+                {updateResult?.updateAvailable && (
+                  <button
+                    type="button"
+                    disabled={updating}
+                    onClick={handleInstallUpdate}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#34D399] py-2.5 text-xs font-semibold text-[#09090B] hover:bg-[#6EE7B7] disabled:opacity-60"
+                  >
+                    <Download className={`h-3.5 w-3.5 ${updating ? 'animate-pulse' : ''}`} />
+                    <span>
+                      {updating
+                        ? 'Downloading, restarts by itself…'
+                        : `Download v${updateResult.latestVersion} & Restart`}
+                    </span>
+                  </button>
                 )}
               </div>
             </div>

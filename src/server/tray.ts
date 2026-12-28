@@ -1,16 +1,9 @@
 import { spawn } from 'node:child_process';
 
-interface TrayHandle {
-  message: string;
-  stop: () => void;
-}
-
-export function launchSystemTray(port: number): TrayHandle {
+/** The icon removes itself when this process ends. Returns the message to print. */
+export function launchSystemTray(port: number, onQuit: () => void): string {
   if (process.platform !== 'win32') {
-    return {
-      message: 'Native system tray is Windows-only right now; use the live browser tab % on macOS/Linux.',
-      stop: () => {},
-    };
+    return 'Native system tray is Windows-only right now; use the live browser tab % on macOS/Linux.';
   }
 
   const url = `http://localhost:${port}`;
@@ -33,15 +26,17 @@ $notify.Icon = $icon
 $notify.Text = 'tokendeck'
 $notify.Visible = $true
 
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-$openItem = $menu.Items.Add('Open tokendeck')
-$openItem.Add_Click({ Start-Process '${url}' })
-$quitItem = $menu.Items.Add('Quit Tray')
-$quitItem.Add_Click({
+function Close-Tray {
   $notify.Visible = $false
   $notify.Dispose()
   [System.Windows.Forms.Application]::Exit()
-})
+}
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$openItem = $menu.Items.Add('Open tokendeck')
+$openItem.Add_Click({ Start-Process '${url}' })
+$quitItem = $menu.Items.Add('Quit tokendeck')
+$quitItem.Add_Click({ Close-Tray })
 $notify.ContextMenuStrip = $menu
 $notify.Add_Click({
   param($s, $e)
@@ -76,6 +71,12 @@ $timer.Interval = 30000
 $timer.Add_Tick({ Update-Tip })
 $timer.Start()
 
+$server = Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue
+$watch = New-Object System.Windows.Forms.Timer
+$watch.Interval = 1000
+$watch.Add_Tick({ if (-not $server -or $server.HasExited) { Close-Tray } })
+$watch.Start()
+
 [System.Windows.Forms.Application]::Run()
 `;
 
@@ -92,9 +93,10 @@ $timer.Start()
     { stdio: 'ignore', windowsHide: true },
   );
   child.on('error', (err) => console.error(`  Tray failed to start: ${err.message}`));
+  // Any other code means the icon crashed, which is no reason to stop the server
+  child.on('exit', (code) => {
+    if (code === 0) onQuit();
+  });
 
-  return {
-    message: 'System tray icon active (hover for live % left, click to open).',
-    stop: () => void child.kill(),
-  };
+  return 'System tray icon active (hover for live % left, click to open).';
 }
