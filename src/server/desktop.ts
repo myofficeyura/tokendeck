@@ -93,7 +93,8 @@ if ($old) {
   # A tray icon ends together with its server, so some may be gone already
   foreach ($process in $old) { try { Stop-Process -Id $process.ProcessId -Force } catch {} }
   Wait-Process -Id $old.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
-  if (Get-Process -Id $old.ProcessId -ErrorAction SilentlyContinue) {
+  # Windows still lists an ended process while the program that started it holds on to it
+  if (Get-Process -Id $old.ProcessId -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }) {
     throw 'An older tokendeck does not stop. End its node.exe in Task Manager, then run this again.'
   }
   '  Stopped the older tokendeck'

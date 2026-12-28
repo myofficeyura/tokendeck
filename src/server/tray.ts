@@ -1,9 +1,17 @@
 import { spawn } from 'node:child_process';
 
-/** The icon removes itself when this process ends. Returns the message to print. */
-export function launchSystemTray(port: number, onQuit: () => void): string {
+interface TrayHandle {
+  message: string;
+  /** Call before this process ends: a tray that is killed leaves its dead icon behind */
+  close: () => Promise<void>;
+}
+
+export function launchSystemTray(port: number, onQuit: () => void): TrayHandle {
   if (process.platform !== 'win32') {
-    return 'Native system tray is Windows-only right now; use the live browser tab % on macOS/Linux.';
+    return {
+      message: 'Native system tray is Windows-only right now; use the live browser tab % on macOS/Linux.',
+      close: async () => {},
+    };
   }
 
   const url = `http://localhost:${port}`;
@@ -71,10 +79,11 @@ $timer.Interval = 30000
 $timer.Add_Tick({ Update-Tip })
 $timer.Start()
 
-$server = Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue
+# The server closes this pipe to say that the icon has to go
+$pipe = [Console]::OpenStandardInput().ReadAsync((New-Object byte[] 1), 0, 1)
 $watch = New-Object System.Windows.Forms.Timer
-$watch.Interval = 1000
-$watch.Add_Tick({ if (-not $server -or $server.HasExited) { Close-Tray } })
+$watch.Interval = 250
+$watch.Add_Tick({ if ($pipe.IsCompleted) { Close-Tray } })
 $watch.Start()
 
 [System.Windows.Forms.Application]::Run()
@@ -90,8 +99,7 @@ $watch.Start()
       '-EncodedCommand',
       Buffer.from(psScript, 'utf16le').toString('base64'),
     ],
-    // Detached, or Windows kills it together with this process and its dead icon stays in the tray
-    { stdio: 'ignore', windowsHide: true, detached: true },
+    { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true },
   );
   child.on('error', (err) => console.error(`  Tray failed to start: ${err.message}`));
   // Any other code means the icon crashed, which is no reason to stop the server
@@ -99,5 +107,16 @@ $watch.Start()
     if (code === 0) onQuit();
   });
 
-  return 'System tray icon active (hover for live % left, click to open).';
+  child.stdin.on('error', () => {});
+
+  return {
+    message: 'System tray icon active (hover for live % left, click to open).',
+    close: () =>
+      new Promise((resolve) => {
+        if (child.exitCode !== null) return resolve();
+        child.removeAllListeners('exit').on('exit', () => resolve());
+        setTimeout(resolve, 3000);
+        child.stdin.end();
+      }),
+  };
 }

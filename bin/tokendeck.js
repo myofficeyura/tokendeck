@@ -163,15 +163,18 @@ try {
     console.log(`  Phone USB: ${usbMessage}`);
   }
 
+  let closeTray = async () => {};
   const stop = (then) => {
-    server.close(then);
+    server.close(() => closeTray().then(then));
     server.closeAllConnections();
   };
   const shutdown = () => stop(() => process.exit(0));
 
   if (tray) {
     const { launchSystemTray } = await import('../dist/server/tray.js');
-    console.log(`  Tray: ${launchSystemTray(port, shutdown)}`);
+    const trayIcon = launchSystemTray(port, shutdown);
+    console.log(`  Tray: ${trayIcon.message}`);
+    closeTray = trayIcon.close;
   }
   console.log('');
 
