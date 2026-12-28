@@ -45,7 +45,8 @@ Check 'old tray is running' (@(Trays).Count -eq 1)
 $t = Get-Date
 cmd /c "npx --yes --allow-git=all github:myofficeyura/tokendeck --install 2>&1"
 "exit $LASTEXITCODE after $([int]((Get-Date) - $t).TotalSeconds)s"
-Check 'new version runs' (WaitHealth '2.12.0')
+$ok = WaitHealth '2.12.0'; Check 'new version runs' $ok
+if (-not $ok) { Get-Content "$env:USERPROFILE\.tokendeck\tokendeck.log"; exit 1 }
 Start-Sleep 3
 Check 'exactly one server' (@(Servers).Count -eq 1)
 Check 'it is the installed copy' (@(Servers)[0].CommandLine -match '\.tokendeck\\app\\')
@@ -68,17 +69,16 @@ Check 'still one server, one tray' ((@(Servers).Count -eq 1) -and (@(Trays).Coun
 "--- the download button"
 foreach ($f in 'C:\release\package.json', 'C:\release\src\server\index.ts') { [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('2.12.0', '2.13.0')) }
 git -C C:\release commit -qam next
-$oldTray = @(Trays)[0].ProcessId; $t = Get-Date
+$oldTray = Get-Process -Id @(Trays)[0].ProcessId; [void]$oldTray.Handle; $t = Get-Date
 try { Invoke-RestMethod http://127.0.0.1:3847/api/update -Method Post -TimeoutSec 200 | ConvertTo-Json -Compress } catch { "$_ $($_.ErrorDetails.Message)" }
 "took $([int]((Get-Date) - $t).TotalSeconds)s"
 Check 'restarted as the newer version' (WaitHealth '2.13.0')
 Start-Sleep 5
-Check 'one server, one new tray' ((@(Servers).Count -eq 1) -and (@(Trays).Count -eq 1) -and (@(Trays)[0].ProcessId -ne $oldTray))
+Check 'one server, one new tray' ((@(Servers).Count -eq 1) -and (@(Trays).Count -eq 1) -and (@(Trays)[0].ProcessId -ne $oldTray.Id))
+Check 'the old tray closed itself, so no dead icon' ($oldTray.HasExited -and $oldTray.ExitCode -eq 0)
 
 "--- quitting and starting again"
-$tray = Get-Process -Id @(Trays)[0].ProcessId; [void]$tray.Handle
 Stop-Process -Id @(Servers)[0].ProcessId -Force; Start-Sleep 5
-Check 'the tray closed itself (exit 0), so its icon is gone' ($tray.HasExited -and $tray.ExitCode -eq 0)
 Check 'the tray leaves with its server' (@(Trays).Count -eq 0)
 Start-Process "$start\tokendeck.lnk"
 Check 'autostart entry starts it' (WaitHealth '2.13.0')
@@ -93,7 +93,7 @@ Start-Sleep 4
 Check 'one new server, one tray' ((@(Servers).Count -eq 1) -and (@(Trays).Count -eq 1) -and (@(Servers)[0].ProcessId -ne $was))
 Check 'autostart kept' (Test-Path "$start\tokendeck.lnk")
 Stop-Process -Id @(Servers)[0].ProcessId -Force
-'import(process.argv[2]).then((m) => { Object.defineProperty(process, "pid", { value: 999999 }); m.launchSystemTray(3847, () => { console.log("QUIT"); process.exit(0); }); }); setTimeout(() => process.exit(1), 20000);' | Set-Content C:\quit.mjs
+'import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; const { spawn } = cp; let tray; cp.spawn = (...a) => (tray = spawn(...a)); syncBuiltinESMExports(); const m = await import(process.argv[2]); m.launchSystemTray(3847, () => { console.log("QUIT"); process.exit(0); }); setTimeout(() => tray.stdin.end(), 5000); setTimeout(() => process.exit(1), 20000);' | Set-Content C:\quit.mjs
 $tray = 'file:///' + ("$env:USERPROFILE\.tokendeck\app\node_modules\tokendeck\dist\server\tray.js" -replace '\\', '/' -replace ' ', '%20')
 Check 'closing the tray quits the server' ((node C:\quit.mjs $tray) -contains 'QUIT')
 "--- log"; Get-Content "$env:USERPROFILE\.tokendeck\tokendeck.log"

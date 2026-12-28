@@ -2,12 +2,14 @@
 on: { push: { branches: ['claude/**'] } }
 permissions: { contents: read }
 jobs:
-  experiment:
+  windows:
     runs-on: windows-latest
-    timeout-minutes: 4
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { npm: ['10', '11', '12'] } }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
       - shell: powershell
-        run: |
-          node .github/tray-experiment.mjs
-          ./.github/zombie-experiment.ps1
+        run: ./.github/windows-check.ps1 ${{ matrix.npm }}
