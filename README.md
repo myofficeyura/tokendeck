@@ -26,7 +26,7 @@
 **Windows, with a desktop icon and tray:**
 
 ```bash
-npx --yes --allow-git=all github:myofficeyura/tokendeck --install
+npx.cmd --yes --allow-git=all github:myofficeyura/tokendeck --install
 ```
 
 Installs into `~/.tokendeck/app`, stops any older tokendeck that is still running, and replaces its desktop, Start menu and autostart entries (old shortcuts go to the Recycle Bin). Needs [Node.js](https://nodejs.org) 20+ and [Git](https://git-scm.com).
