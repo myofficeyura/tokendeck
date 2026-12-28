@@ -11,11 +11,12 @@ import type {
   UpdateCheckResult,
 } from '../shared/types.js';
 import { getClaudeHookStatus, installClaudeHook, refreshInstalledHook } from './claudeHook.js';
+import { installLatest } from './desktop.js';
 import { PhoneBridgeManager } from './phoneBridge.js';
 import { getDashboard, getLocalPathsInfo, rescan, setDashboardChangeListener } from './services/dashboard.js';
 import { updateProviderManual, updateSettings } from './store.js';
 
-const APP_VERSION = '2.11.0';
+const APP_VERSION = '2.12.0';
 const REMOTE_PKG_URL = 'https://raw.githubusercontent.com/myofficeyura/tokendeck/main/package.json';
 const VALID_PROVIDERS = new Set<ProviderId>(['anthropic', 'openai', 'antigravity']);
 
@@ -82,6 +83,8 @@ export interface StartServerOptions {
   serveClient?: boolean;
   lan?: boolean;
   usb?: boolean;
+  /** Called once a newer version is installed and the browser knows, to restart as that version */
+  onUpdated?: () => void;
 }
 
 export async function startServer(options: StartServerOptions = {}): Promise<{
@@ -113,6 +116,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
 
   app.get('/api/check-update', requireHostOnly, async (_req, res) => {
     res.json(await checkForUpdates());
+  });
+
+  app.post('/api/update', requireHostOnly, (_req, res, next) => {
+    installLatest().then(() => {
+      res.on('finish', () => options.onUpdated?.());
+      res.json({ ok: true });
+    }, next);
   });
 
   app.get('/api/events', (_req, res) => {

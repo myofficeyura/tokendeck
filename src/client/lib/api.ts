@@ -77,3 +77,14 @@ export function connectUsbPhone(
 export function checkForUpdate(): Promise<UpdateCheckResult> {
   return request('/api/check-update');
 }
+
+/** Downloads the newest version and resolves once tokendeck has restarted as it. */
+export async function installUpdate(currentVersion: string): Promise<void> {
+  await request('/api/update', 'POST');
+  for (let second = 0; second < 60; second++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const running = await request<{ version: string }>('/api/health').catch(() => null);
+    if (running && running.version !== currentVersion) return;
+  }
+  throw new Error('The new version is downloaded but did not start. Close tokendeck and open it again.');
+}

@@ -2,14 +2,15 @@ import { spawn } from 'node:child_process';
 
 interface TrayHandle {
   message: string;
-  stop: () => void;
+  /** Call before this process ends: a tray that is killed leaves its dead icon behind */
+  close: () => Promise<void>;
 }
 
-export function launchSystemTray(port: number): TrayHandle {
+export function launchSystemTray(port: number, onQuit: () => void): TrayHandle {
   if (process.platform !== 'win32') {
     return {
       message: 'Native system tray is Windows-only right now; use the live browser tab % on macOS/Linux.',
-      stop: () => {},
+      close: async () => {},
     };
   }
 
@@ -33,15 +34,17 @@ $notify.Icon = $icon
 $notify.Text = 'tokendeck'
 $notify.Visible = $true
 
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-$openItem = $menu.Items.Add('Open tokendeck')
-$openItem.Add_Click({ Start-Process '${url}' })
-$quitItem = $menu.Items.Add('Quit Tray')
-$quitItem.Add_Click({
+function Close-Tray {
   $notify.Visible = $false
   $notify.Dispose()
   [System.Windows.Forms.Application]::Exit()
-})
+}
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$openItem = $menu.Items.Add('Open tokendeck')
+$openItem.Add_Click({ Start-Process '${url}' })
+$quitItem = $menu.Items.Add('Quit tokendeck')
+$quitItem.Add_Click({ Close-Tray })
 $notify.ContextMenuStrip = $menu
 $notify.Add_Click({
   param($s, $e)
@@ -76,6 +79,13 @@ $timer.Interval = 30000
 $timer.Add_Tick({ Update-Tip })
 $timer.Start()
 
+# The server closes this pipe to say that the icon has to go
+$pipe = [Console]::OpenStandardInput().ReadAsync((New-Object byte[] 1), 0, 1)
+$watch = New-Object System.Windows.Forms.Timer
+$watch.Interval = 250
+$watch.Add_Tick({ if ($pipe.IsCompleted) { Close-Tray } })
+$watch.Start()
+
 [System.Windows.Forms.Application]::Run()
 `;
 
@@ -89,12 +99,24 @@ $timer.Start()
       '-EncodedCommand',
       Buffer.from(psScript, 'utf16le').toString('base64'),
     ],
-    { stdio: 'ignore', windowsHide: true },
+    { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true },
   );
   child.on('error', (err) => console.error(`  Tray failed to start: ${err.message}`));
+  // Any other code means the icon crashed, which is no reason to stop the server
+  child.on('exit', (code) => {
+    if (code === 0) onQuit();
+  });
+
+  child.stdin.on('error', () => {});
 
   return {
     message: 'System tray icon active (hover for live % left, click to open).',
-    stop: () => void child.kill(),
+    close: () =>
+      new Promise((resolve) => {
+        if (child.exitCode !== null) return resolve();
+        child.removeAllListeners('exit').on('exit', () => resolve());
+        setTimeout(resolve, 3000);
+        child.stdin.end();
+      }),
   };
 }
