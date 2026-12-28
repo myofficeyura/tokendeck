@@ -1,4 +1,4 @@
-import { exec, execFileSync, spawn } from 'node:child_process';
+import { exec, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -59,6 +59,7 @@ export function startInBackground(args: string[], script = APP_BIN): void {
 const REPLACE_OLD_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+trap { [Console]::Error.WriteLine("  $_"); exit 1 }
 
 # This installer and the terminal it runs in must survive
 $all = Get-CimInstance Win32_Process
@@ -76,24 +77,26 @@ try {
   }
 } catch {}
 
-$old = $all | Where-Object {
+$old = @($all | Where-Object {
   if ($keep -contains $_.ProcessId) { return $false }
   if ($onPort -contains $_.ProcessId) { return $true }
   if ($_.Name -notmatch '^(node|powershell|pwsh|wscript|cmd|pythonw?)\\.exe$') { return $false }
   $command = [string]$_.CommandLine
-  # The tray icon is an encoded PowerShell command, and an old one can outlive its server
+  # The tray icon is an encoded PowerShell command
   if ($command -match '-EncodedCommand\\s+(\\S+)') {
     try { $command = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])) } catch {}
     return $command -match 'NotifyIcon' -and $command -match 'tokendeck'
   }
   $command -match 'tokendeck(\\.js|[^\\s"]*\\.(ps1|vbs|cmd|bat|pyw?))'
-}
-foreach ($process in $old) {
-  $running = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue
-  if (-not $running) { continue }
-  Stop-Process -InputObject $running -Force
-  [void]$running.WaitForExit(5000)
-  "  Stopped old $($process.Name) ($($process.ProcessId))"
+})
+if ($old) {
+  # A tray icon ends together with its server, so some may be gone already
+  foreach ($process in $old) { try { Stop-Process -Id $process.ProcessId -Force } catch {} }
+  Wait-Process -Id $old.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+  if (Get-Process -Id $old.ProcessId -ErrorAction SilentlyContinue) {
+    throw 'An older tokendeck does not stop. End its node.exe in Task Manager, then run this again.'
+  }
+  '  Stopped the older tokendeck'
 }
 
 Add-Type -AssemblyName Microsoft.VisualBasic
@@ -149,24 +152,16 @@ foreach ($place in $places | Select-Object -Unique) {
 
 /** Windows only: stops every running tokendeck and points the desktop icon and autostart at the installed copy. */
 export function replaceOldCopies(): void {
-  execFileSync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-OutputFormat',
-      'Text',
-      '-EncodedCommand',
-      Buffer.from(REPLACE_OLD_SCRIPT, 'utf16le').toString('base64'),
-    ],
-    {
-      stdio: ['ignore', 'inherit', 'inherit'],
-      env: {
-        ...process.env,
-        TOKENDECK_NODE: process.execPath,
-        TOKENDECK_BIN: APP_BIN,
-        TOKENDECK_HOME: DATA_DIR,
-        TOKENDECK_ICON: path.join(PACKAGE_DIR, 'dist', 'client', 'icon.ico'),
-      },
+  const script = Buffer.from(REPLACE_OLD_SCRIPT, 'utf16le').toString('base64');
+  const { status } = spawnSync('powershell.exe', ['-NoProfile', '-EncodedCommand', script], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: {
+      ...process.env,
+      TOKENDECK_NODE: process.execPath,
+      TOKENDECK_BIN: APP_BIN,
+      TOKENDECK_HOME: DATA_DIR,
+      TOKENDECK_ICON: path.join(PACKAGE_DIR, 'dist', 'client', 'icon.ico'),
     },
-  );
+  });
+  if (status !== 0) throw new Error('The new version is downloaded, but could not replace the old one (reason above).');
 }

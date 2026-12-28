@@ -97,7 +97,7 @@ if (install) {
     process.exit(1);
   }
   try {
-    console.log('\n  Downloading the newest tokendeck (about a minute)...');
+    console.log('\n  Downloading the newest tokendeck (1-2 minutes)...');
     await installLatest();
     replaceOldCopies();
     startInBackground(['--tray']);

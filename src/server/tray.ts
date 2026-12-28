@@ -90,7 +90,8 @@ $watch.Start()
       '-EncodedCommand',
       Buffer.from(psScript, 'utf16le').toString('base64'),
     ],
-    { stdio: 'ignore', windowsHide: true },
+    // Detached, or Windows kills it together with this process and its dead icon stays in the tray
+    { stdio: 'ignore', windowsHide: true, detached: true },
   );
   child.on('error', (err) => console.error(`  Tray failed to start: ${err.message}`));
   // Any other code means the icon crashed, which is no reason to stop the server
