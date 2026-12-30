@@ -33,7 +33,7 @@ Options:
   --tray                 Launch native Windows system tray indicator
   --install              Windows: install to ~/.tokendeck/app with a desktop icon, replacing older copies
   --background           Keep running without a terminal window
-  --check-update         Check GitHub for a newer version and exit
+  --check-update         Check npm for a newer version and exit
   --no-open              Do not open the browser automatically
   --install-claude-hook  Install the official Claude Code statusLine hook and exit
   -h, --help             Show this help message

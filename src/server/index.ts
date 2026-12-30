@@ -16,8 +16,8 @@ import { PhoneBridgeManager } from './phoneBridge.js';
 import { getDashboard, getLocalPathsInfo, rescan, setDashboardChangeListener } from './services/dashboard.js';
 import { updateProviderManual, updateSettings } from './store.js';
 
-const APP_VERSION = '2.12.0';
-const REMOTE_PKG_URL = 'https://raw.githubusercontent.com/myofficeyura/tokendeck/main/package.json';
+const APP_VERSION = '2.13.0';
+const REMOTE_PKG_URL = 'https://registry.npmjs.org/tokendeck/latest';
 const VALID_PROVIDERS = new Set<ProviderId>(['anthropic', 'openai', 'antigravity']);
 
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
@@ -31,12 +31,12 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
       signal: AbortSignal.timeout(3500),
       headers: { 'User-Agent': 'tokendeck' },
     });
-    if (!res.ok) return { ...result, error: `GitHub returned ${res.status}` };
+    if (!res.ok) return { ...result, error: `npm returned ${res.status}` };
     const { version } = (await res.json()) as { version: string };
     const isNewer = version.localeCompare(APP_VERSION, 'en', { numeric: true }) > 0;
     return { ...result, latestVersion: version, updateAvailable: isNewer };
   } catch {
-    return { ...result, error: 'Unable to reach GitHub right now.' };
+    return { ...result, error: 'Unable to reach npm right now.' };
   }
 }
 

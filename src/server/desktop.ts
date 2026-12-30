@@ -13,7 +13,7 @@ const APP_BIN = path.join(PACKAGE_DIR, 'bin', 'tokendeck.js');
 
 let installing: Promise<void> | null = null;
 
-/** Puts the newest version from GitHub into APP_DIR. Two at once would break the folder, so they share one run. */
+/** Puts the newest version from npm into APP_DIR. Two at once would break the folder, so they share one run. */
 export function installLatest(): Promise<void> {
   installing ??= runInstall().finally(() => {
     installing = null;
@@ -28,8 +28,7 @@ async function runInstall(): Promise<void> {
   if (!fs.existsSync(manifest)) fs.writeFileSync(manifest, '{"private":true}');
 
   try {
-    // npm 12 refuses packages from GitHub without the flag; older versions ignore it
-    await execAsync('npm install --allow-git=all --no-audit --no-fund github:myofficeyura/tokendeck', {
+    await execAsync('npm install --no-audit --no-fund tokendeck@latest', {
       cwd: APP_DIR,
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
@@ -40,7 +39,7 @@ async function runInstall(): Promise<void> {
     throw new Error(`Download failed: ${reason || message}`);
   }
   if (!fs.existsSync(path.join(PACKAGE_DIR, 'dist', 'server', 'index.js'))) {
-    throw new Error('Download failed: npm did not build tokendeck. Is ignore-scripts on in your npm settings?');
+    throw new Error('Download failed: the downloaded tokendeck is incomplete. Try again.');
   }
 }
 

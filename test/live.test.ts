@@ -139,7 +139,7 @@ test('Download installs the newest version, then restarts, and a failed download
   installCli(
     'npm',
     `import fs from 'node:fs';
-if (!process.argv.includes('github:myofficeyura/tokendeck') || !fs.existsSync(${JSON.stringify(path.join(home, 'ok.txt'))})) {
+if (!process.argv.includes('tokendeck@latest') || !fs.existsSync(${JSON.stringify(path.join(home, 'ok.txt'))})) {
   console.error('npm error code ENOTFOUND');
   process.exit(1);
 }
